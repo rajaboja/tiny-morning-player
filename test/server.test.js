@@ -1,6 +1,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer, pickPreviewImage, getCanonicalOrigin } from '../server.js';
+import { createServer, getCanonicalOrigin } from '../server.js';
 import { createStore } from '../lib/db.js';
 
 const SAMPLE_EPISODES = [
@@ -67,13 +67,6 @@ async function startTestServer(overrides = {}) {
 }
 
 describe('server helper functions', () => {
-  it('picks raster track artwork and skips svg or placeholder art', () => {
-    assert.equal(pickPreviewImage('https://a.com/cover.jpg', 'https://a.com/ep.jpg'), 'https://a.com/cover.jpg');
-    assert.equal(pickPreviewImage('https://a.com/cover.svg?x=1', 'https://a.com/ep.jpg'), 'https://a.com/ep.jpg');
-    assert.equal(pickPreviewImage('https://a.com/placeholders/spin.png', 'https://a.com/ep.jpg'), 'https://a.com/ep.jpg');
-    assert.equal(pickPreviewImage(null, null), null);
-  });
-
   it('derives canonical origin from forwarded headers', () => {
     assert.equal(
       getCanonicalOrigin({ headers: { 'x-forwarded-proto': 'https, http', 'x-forwarded-host': 'show.example.com, proxy', host: 'internal:3000' } }),
@@ -177,23 +170,17 @@ describe('HTTP API and SSR share meta', () => {
     assert.match(html, /property="og:image" content="https:\/\/img\.example\/ep-one\.jpg"/);
   });
 
-  it('injects track meta tags for ?track=N and ?t=S and skips SVG/placeholder art', async () => {
+  it('injects track meta tags for ?track=N and ?t=S using episode cover art', async () => {
     const resTrack = await fetch(`${srv.baseUrl}/?ep=ep-one&track=2`);
     const htmlTrack = await resTrack.text();
     assert.match(htmlTrack, /property="og:type" content="music\.song"/);
     assert.match(htmlTrack, /property="og:title" content="Second &amp; Band — Sun &quot;Rise&quot;"/);
     assert.match(htmlTrack, /at 3:05\) · Dawn &lt;LP&gt;/);
-    assert.match(htmlTrack, /property="og:image" content="https:\/\/cdn\.example\/art\/track2\.jpg"/);
+    assert.match(htmlTrack, /property="og:image" content="https:\/\/img\.example\/ep-one\.jpg"/);
 
     const resTime = await fetch(`${srv.baseUrl}/?ep=ep-one&t=210`);
     const htmlTime = await resTime.text();
     assert.match(htmlTime, /property="og:url" content="http:\/\/127\.0\.0\.1:\d+\/\?ep=ep-one&amp;track=2"/);
-
-    const resPlaceholder = await fetch(`${srv.baseUrl}/?ep=ep-one&track=1`);
-    assert.match(await resPlaceholder.text(), /property="og:image" content="https:\/\/img\.example\/ep-one\.jpg"/);
-
-    const resSvg = await fetch(`${srv.baseUrl}/?ep=ep-one&track=3`);
-    assert.match(await resSvg.text(), /property="og:image" content="https:\/\/img\.example\/ep-one\.jpg"/);
   });
 
   it('falls back to plain index.html for invalid or unknown ep slugs', async () => {
@@ -358,7 +345,7 @@ describe('Favorites and Lists REST API + SSR list share meta', () => {
     assert.match(ssrHtml, /<title>Rainy &amp; &lt;Chill&gt; · My Tiny Morning Show<\/title>/);
     assert.match(ssrHtml, /property="og:type" content="music\.playlist"/);
     assert.match(ssrHtml, /property="og:description" content="2 tracks · Coffee tunes · My Tiny Morning Show"/);
-    assert.match(ssrHtml, /property="og:image" content="https:\/\/cdn\.example\/art\/track2\.jpg"/);
+    assert.doesNotMatch(ssrHtml, /property="og:image"/);
     assert.match(ssrHtml, new RegExp(`property="og:url" content="https://player\\.example\\.com/\\?list=${list.id}"`));
 
     const ssrUnknown = await fetch(`${srv.baseUrl}/?list=does-not-exist`);

@@ -138,9 +138,9 @@ function buildSavedTrackPayload(ep, track, trackIdx) {
     artist: track.artist || '',
     song: track.song || '',
     album: track.album || '',
-    time: track.time || '',
+    time: '',
     offsetSeconds: Math.max(0, Math.floor(track.offsetSeconds || 0)),
-    artwork: track.artwork || ep.picture || null,
+    artwork: track.artwork || null,
     episodeName: ep.name || '',
     episodeDate: ep.date || null,
     mixcloudKey: ep.mixcloudKey || '',
@@ -218,7 +218,6 @@ function renderTracks() {
         </td>
         <td class="track-offset">
           <div>${formatDuration(effectiveOffset)}</div>
-          ${t.time ? `<div class="track-clock">${escapeHtml(t.time)}</div>` : ''}
         </td>
         <td class="track-info">
           <div class="track-song">${escapeHtml(t.song)}</div>
@@ -279,7 +278,6 @@ function renderSavedTracksTable(items, mode) {
         </td>
         <td class="track-offset">
           <div>${formatDuration(t.offsetSeconds)}</div>
-          ${t.time ? `<div class="track-clock">${escapeHtml(t.time)}</div>` : ''}
         </td>
         <td class="track-info">
           <div class="track-song">${escapeHtml(t.song)}</div>

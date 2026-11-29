@@ -76,13 +76,6 @@ export function getCanonicalOrigin(req) {
   return `${proto}://${host}`;
 }
 
-export function pickPreviewImage(trackArtwork, epPicture) {
-  if (trackArtwork && !/\.svg(?:$|\?)/i.test(trackArtwork) && !/\/placeholders\//i.test(trackArtwork)) {
-    return trackArtwork;
-  }
-  return epPicture || null;
-}
-
 async function readJsonBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
   let bytes = 0;
   const chunks = [];
@@ -164,20 +157,12 @@ async function resolveShareMeta(req, url, deps) {
     const descParts = [countLabel];
     if (list.description) descParts.push(list.description);
     descParts.push('My Tiny Morning Show');
-    let image = null;
-    for (const item of list.items) {
-      const candidate = pickPreviewImage(item.artwork, null);
-      if (candidate) {
-        image = candidate;
-        break;
-      }
-    }
     const canonicalParams = new URLSearchParams({ list: list.id });
     return {
       title: `${list.name} · My Tiny Morning Show`,
       ogTitle: list.name,
       description: descParts.join(' · '),
-      image,
+      image: null,
       type: 'music.playlist',
       url: `${origin}/?${canonicalParams.toString()}`,
     };
@@ -220,7 +205,7 @@ async function resolveShareMeta(req, url, deps) {
         title: `${label} · My Tiny Morning Show`,
         ogTitle: label,
         description: descParts.join(' · '),
-        image: pickPreviewImage(track.artwork, ep.picture),
+        image: ep.picture || null,
         type: 'music.song',
         url: `${origin}/?${canonicalParams.toString()}`,
       };
