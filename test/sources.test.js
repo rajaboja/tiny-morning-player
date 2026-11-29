@@ -4,7 +4,6 @@ import {
   clearCache,
   decodeHtml,
   parseDateFromText,
-  parseTimeToMinutes,
   normalizeMatchKey,
   fetchMixcloudEpisodes,
   fetchSpinitronEpisodes,
@@ -44,15 +43,6 @@ describe('sources parsing helpers', () => {
     assert.equal(parseDateFromText('Episode 2026-02-28 Special'), '2026-02-28');
     assert.equal(parseDateFromText('No date here'), null);
     assert.equal(parseDateFromText(''), null);
-  });
-
-  it('parses 12-hour clock times to minutes since midnight', () => {
-    assert.equal(parseTimeToMinutes('8:00 AM'), 480);
-    assert.equal(parseTimeToMinutes('12:00 AM'), 0);
-    assert.equal(parseTimeToMinutes('12:30 PM'), 750);
-    assert.equal(parseTimeToMinutes('1:05 PM'), 785);
-    assert.equal(parseTimeToMinutes('8:15&#160;AM'), 495);
-    assert.equal(parseTimeToMinutes('invalid'), null);
   });
 
   it('normalizes song match keys', () => {
@@ -140,12 +130,11 @@ describe('sources data fetching and merging', () => {
     assert.ok(fetchCount > countAfterFirst);
   });
 
-  it('scrapes Spinitron tracklist HTML including midnight rollover and malformed rows', async () => {
+  it('scrapes Spinitron album and artwork metadata and skips malformed rows', async () => {
     await assert.rejects(() => getTracklist('not-a-number'), /Invalid playlist ID/);
 
     const spinitronHtml = `
       <html><body>
-        <p>11:30 PM – 1:30 AM</p>
         <div class="description">Late &amp; <b>Great</b> Show</div>
         <table>
           <tr class="spin-item" data-spin="{&quot;a&quot;:&quot;Artist One&quot;,&quot;s&quot;:&quot;Song One&quot;,&quot;r&quot;:&quot;Album One&quot;,&quot;i&quot;:&quot;ISRC1&quot;}">
@@ -170,20 +159,20 @@ describe('sources data fetching and merging', () => {
     };
 
     const result = await getTracklist('987654');
-    assert.equal(result.showStartTime, '11:30 PM');
     assert.equal(result.description, 'Late & Great Show');
     assert.equal(result.tracks.length, 2);
     assert.deepEqual(result.tracks[0], {
       artist: 'Artist One',
       song: 'Song One',
       album: 'Album One',
-      isrc: 'ISRC1',
-      time: '11:35 PM',
-      offsetSeconds: 5 * 60,
       artwork: 'https://art/one.jpg',
     });
-    assert.equal(result.tracks[1].offsetSeconds, 45 * 60);
-    assert.equal(result.tracks[1].artwork, null);
+    assert.deepEqual(result.tracks[1], {
+      artist: 'Artist Two',
+      song: 'After Midnight',
+      album: 'Album Two',
+      artwork: null,
+    });
 
     await getTracklist('987654');
     assert.equal(hits, 1);
@@ -215,7 +204,7 @@ describe('sources data fetching and merging', () => {
     assert.equal(mc.tracks[1].offsetSeconds, 180);
   });
 
-  it('merges Mixcloud + Spinitron metadata and repairs duplicate Mixcloud timestamps', async () => {
+  it('keeps Mixcloud tracks as primary and enriches only album and artwork from Spinitron', async () => {
     globalThis.fetch = async (url) => {
       const s = String(url);
       if (s.includes('graphql')) {
@@ -227,14 +216,13 @@ describe('sources data fetching and merging', () => {
               audioLength: 3600,
               sections: [
                 { __typename: 'TrackSection', startSeconds: 60, artistName: 'Artist A', songName: 'First Song' },
-                { __typename: 'TrackSection', startSeconds: 60, artistName: 'Artist B', songName: 'Second Song!' },
+                { __typename: 'TrackSection', startSeconds: 185, artistName: 'Artist B', songName: 'Second Song!' },
               ],
             },
           },
         });
       }
       return htmlResponse(`
-        <p>8:00 AM - 10:00 AM</p>
         <table>
           <tr class="spin-item" data-spin="{&quot;a&quot;:&quot;Artist A&quot;,&quot;s&quot;:&quot;First Song&quot;,&quot;r&quot;:&quot;First Album&quot;}">
             <td class="spin-time">8:01 AM</td>
@@ -243,6 +231,9 @@ describe('sources data fetching and merging', () => {
           <tr class="spin-item" data-spin="{&quot;a&quot;:&quot;Artist B&quot;,&quot;s&quot;:&quot;Second Song&quot;,&quot;r&quot;:&quot;Second Album&quot;}">
             <td class="spin-time">8:05 AM</td>
             <td class="spin-art"><img src="https://art/b.jpg"></td>
+          </tr>
+          <tr class="spin-item" data-spin="{&quot;a&quot;:&quot;Extra&quot;,&quot;s&quot;:&quot;Spinitron Only Song&quot;,&quot;r&quot;:&quot;Extra LP&quot;}">
+            <td class="spin-time">8:10 AM</td>
           </tr>
         </table>
       `);
@@ -255,12 +246,14 @@ describe('sources data fetching and merging', () => {
     assert.equal(merged.tracks[0].offsetSeconds, 60);
     assert.equal(merged.tracks[0].album, 'First Album');
     assert.equal(merged.tracks[0].artwork, 'https://art/a.jpg');
-    assert.equal(merged.tracks[1].offsetSeconds, 300);
+    assert.equal(merged.tracks[0].time, '');
+    assert.equal(merged.tracks[1].offsetSeconds, 185);
     assert.equal(merged.tracks[1].album, 'Second Album');
-    assert.equal(merged.tracks[1].time, '8:05 AM');
+    assert.equal(merged.tracks[1].artwork, 'https://art/b.jpg');
+    assert.equal(merged.tracks[1].time, '');
   });
 
-  it('falls back to Mixcloud-only, Spinitron-only, and throws if both fail', async () => {
+  it('uses Mixcloud when Spinitron fails, and throws without falling back to Spinitron when Mixcloud fails', async () => {
     globalThis.fetch = async (url) => {
       if (String(url).includes('graphql')) {
         return jsonResponse({
@@ -289,8 +282,6 @@ describe('sources data fetching and merging', () => {
         return new Response('down', { status: 500 });
       }
       return htmlResponse(`
-        <p>8:00 AM - 10:00 AM</p>
-        <div class="description">Spinitron desc</div>
         <table>
           <tr class="spin-item" data-spin="{&quot;a&quot;:&quot;Spin Artist&quot;,&quot;s&quot;:&quot;Spin Song&quot;,&quot;r&quot;:&quot;Spin Album&quot;}">
             <td class="spin-time">8:02 AM</td>
@@ -299,16 +290,9 @@ describe('sources data fetching and merging', () => {
       `);
     };
 
-    const spOnly = await getEpisodeTracks('sp-only', '33333');
-    assert.equal(spOnly.source, 'spinitron');
-    assert.equal(spOnly.description, 'Spinitron desc');
-    assert.equal(spOnly.tracks[0].song, 'Spin Song');
-
-    clearCache();
-    globalThis.fetch = async () => new Response('down', { status: 500 });
     await assert.rejects(
-      () => getEpisodeTracks('both-down', '44444'),
-      /Failed to load tracklist from Mixcloud and Spinitron/,
+      () => getEpisodeTracks('mc-down', '33333'),
+      /Failed to load tracklist from Mixcloud/,
     );
   });
 });
