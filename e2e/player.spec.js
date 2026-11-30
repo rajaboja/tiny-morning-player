@@ -407,3 +407,26 @@ test('waits for widget.ready when clicking a shared track before Mixcloud initia
   }))).toEqual({ plays: 1, seeks: [300] });
   await expect(page.locator('#player-status')).not.toContainText('did not auto-seek');
 });
+
+test('loads Pico.css and applies dark/light themes from prefers-color-scheme', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const darkStyles = await page.evaluate(() => ({
+    picoFont: getComputedStyle(document.documentElement).getPropertyValue('--pico-font-family').trim(),
+    bg: getComputedStyle(document.body).backgroundColor,
+    metaColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+  }));
+  expect(darkStyles.picoFont.length).toBeGreaterThan(0);
+  expect(darkStyles.metaColor).toBe('#161922');
+
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  const lightStyles = await page.evaluate(() => ({
+    bg: getComputedStyle(document.body).backgroundColor,
+    metaColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+  }));
+  expect(lightStyles.metaColor).toBe('#f8f9fb');
+  expect(lightStyles.bg).not.toBe(darkStyles.bg);
+});
