@@ -407,3 +407,54 @@ test('waits for widget.ready when clicking a shared track before Mixcloud initia
   }))).toEqual({ plays: 1, seeks: [300] });
   await expect(page.locator('#player-status')).not.toContainText('did not auto-seek');
 });
+
+test('supports warm paper dark and light mode with persistence across reload', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  const lightInitial = await page.evaluate(() => ({
+    bg: getComputedStyle(document.body).backgroundColor,
+    metaColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+  }));
+  expect(lightInitial.bg).toBe('rgb(250, 249, 246)');
+  expect(lightInitial.metaColor).toBe('#f3f1ec');
+
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  const toggle = page.locator('#theme-toggle');
+  await expect(toggle).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(toggle).toHaveAttribute('aria-label', 'Switch to light mode');
+
+  const darkInitial = await page.evaluate(() => ({
+    bg: getComputedStyle(document.body).backgroundColor,
+    metaColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+  }));
+  expect(darkInitial.bg).toBe('rgb(21, 20, 19)');
+  expect(darkInitial.metaColor).toBe('#1c1a18');
+
+  await toggle.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(toggle).toHaveAttribute('aria-label', 'Switch to dark mode');
+  const afterLight = await page.evaluate(() => ({
+    bg: getComputedStyle(document.body).backgroundColor,
+    saved: localStorage.getItem('theme'),
+    metaColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+  }));
+  expect(afterLight.bg).toBe('rgb(250, 249, 246)');
+  expect(afterLight.saved).toBe('light');
+  expect(afterLight.metaColor).toBe('#f3f1ec');
+
+  // Reload preserves explicit light choice even when OS prefers dark, and uses light Mixcloud widget
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('#player-mount iframe')).toHaveAttribute('src', /light=1/);
+
+  // Toggle back to dark and verify persistence
+  await toggle.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(toggle).toHaveAttribute('aria-label', 'Switch to light mode');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('#player-mount iframe')).not.toHaveAttribute('src', /light=1/);
+});

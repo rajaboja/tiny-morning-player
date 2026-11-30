@@ -3,7 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#161922">
+  <meta name="theme-color" content="#1c1a18">
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('theme'); } catch (e) {}
+      var prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+      var theme = (saved === 'light' || saved === 'dark') ? saved : (prefersLight ? 'light' : 'dark');
+      document.documentElement.dataset.theme = theme;
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', theme === 'light' ? '#f3f1ec' : '#1c1a18');
+    })();
+  </script>
   <title>My Tiny Morning Show — Track Player</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -21,6 +32,7 @@
       </div>
       <div class="topbar-actions">
         <input id="track-search" type="search" placeholder="Filter songs or artists..." autocomplete="off">
+        <button id="theme-toggle" type="button" class="theme-toggle" aria-label="Switch to light mode" title="Switch to light mode"></button>
       </div>
     </header>
 
