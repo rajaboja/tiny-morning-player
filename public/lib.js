@@ -190,3 +190,25 @@ export function evaluateSeekProgress(pending, loadedMixcloudKey, position, durat
     ignorePosition: true,
   };
 }
+
+export const THEME_STORAGE_KEY = 'theme';
+
+export function resolveInitialTheme(savedTheme, prefersLight = false) {
+  if (savedTheme === 'light' || savedTheme === 'dark') {
+    return savedTheme;
+  }
+  return prefersLight ? 'light' : 'dark';
+}
+
+export function getNextTheme(currentTheme) {
+  return currentTheme === 'dark' ? 'light' : 'dark';
+}
+
+export function getThemeMetaColor(theme) {
+  return theme === 'light' ? '#f8f9fb' : '#161922';
+}
+
+export function buildMixcloudEmbedUrl(mixcloudKey, { autoplay = false, theme = 'dark' } = {}) {
+  const lightParam = theme === 'light' ? '&light=1' : '';
+  return `https://player-widget.mixcloud.com/widget/iframe/?hide_cover=1&mini=1${lightParam}&autoplay=${autoplay ? 1 : 0}&feed=${encodeURIComponent(mixcloudKey)}`;
+}
