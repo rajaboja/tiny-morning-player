@@ -17,6 +17,7 @@
     "@playwright/test": "^1.65.1"
   },
   "dependencies": {
-    "@libsql/client": "^0.18.0"
+    "@libsql/client": "^0.18.0",
+    "@picocss/pico": "^2.1.1"
   }
 }

@@ -149,6 +149,11 @@ describe('HTTP API and SSR share meta', () => {
     assert.equal(css.status, 200);
     assert.match(css.headers.get('content-type'), /text\/css/);
 
+    const pico = await fetch(`${srv.baseUrl}/vendor/pico.min.css`);
+    assert.equal(pico.status, 200);
+    assert.match(pico.headers.get('content-type'), /text\/css/);
+    assert.match(await pico.text(), /--pico-/);
+
     const post = await fetch(`${srv.baseUrl}/api/episodes`, { method: 'POST' });
     assert.equal(post.status, 405);
 

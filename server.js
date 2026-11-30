@@ -6,6 +6,7 @@ import { createStore } from './lib/db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const PICO_CSS_PATH = path.join(__dirname, 'node_modules', '@picocss', 'pico', 'css', 'pico.min.css');
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_JSON_BODY_BYTES = 64 * 1024;
 const SLUG_RE = /^[a-z0-9-]+$/i;
@@ -410,6 +411,16 @@ export function createServer(overrides = {}) {
           if (!deleted) return sendJson(res, 404, { error: 'List not found' });
           return sendJson(res, 200, { deleted: true });
         }
+      }
+
+      if (req.method === 'GET' && pathname === '/vendor/pico.min.css') {
+        const content = await fs.readFile(PICO_CSS_PATH);
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES['.css'],
+          'Cache-Control': 'public, max-age=86400',
+        });
+        res.end(content);
+        return;
       }
 
       if (
