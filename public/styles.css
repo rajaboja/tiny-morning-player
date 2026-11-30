@@ -135,6 +135,26 @@ body {
   font-size: 13px;
 }
 
+button.theme-toggle {
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  --pico-background-color: var(--bg);
+  --pico-color: var(--text);
+  --pico-border-color: var(--pico-muted-border-color);
+}
+
+button.theme-toggle:is(:hover, :focus, :active) {
+  --pico-background-color: var(--panel-hover);
+  --pico-color: var(--text);
+  --pico-border-color: var(--pico-primary);
+}
+
 button.episodes-toggle,
 button.drawer-close {
   display: none;
@@ -828,6 +848,10 @@ button.status-play-btn {
     flex: 1;
     width: auto;
     font-size: 16px;
+    height: 40px;
+  }
+  button.theme-toggle {
+    width: 40px;
     height: 40px;
   }
   .layout {

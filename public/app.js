@@ -12,6 +12,11 @@ import {
   createPendingSeek,
   evaluateSeekAttempt,
   evaluateSeekProgress,
+  THEME_STORAGE_KEY,
+  resolveInitialTheme,
+  getNextTheme,
+  getThemeMetaColor,
+  buildMixcloudEmbedUrl,
 } from './lib.js';
 
 const DEFAULT_TITLE = document.title;
@@ -21,8 +26,11 @@ const HEART_OUTLINE_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill=
 const HEART_FILLED_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
 const LIST_ADD_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
 const TRASH_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+const SUN_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+const MOON_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
 
 const state = {
+  theme: 'dark',
   view: 'episode',
   sidebarTab: 'episodes',
   episodes: [],
@@ -71,6 +79,8 @@ const el = {
   collectionActions: document.getElementById('collection-actions'),
   tracklistContainer: document.getElementById('tracklist-container'),
   trackSearch: document.getElementById('track-search'),
+  themeToggle: document.getElementById('theme-toggle'),
+  themeMeta: document.querySelector('meta[name="theme-color"]'),
   syncValue: document.getElementById('sync-value'),
   playerStatus: document.getElementById('player-status'),
   playerMount: document.getElementById('player-mount'),
@@ -85,6 +95,49 @@ const el = {
   modalCreateListForm: document.getElementById('modal-create-list-form'),
   modalNewListName: document.getElementById('modal-new-list-name'),
 };
+
+function getSavedTheme() {
+  try {
+    return window.localStorage.getItem(THEME_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function applyTheme(theme, { persist = false } = {}) {
+  state.theme = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = state.theme;
+  if (el.themeMeta) {
+    el.themeMeta.setAttribute('content', getThemeMetaColor(state.theme));
+  }
+  if (el.themeToggle) {
+    const nextLabel = state.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+    el.themeToggle.innerHTML = state.theme === 'dark' ? SUN_ICON_SVG : MOON_ICON_SVG;
+    el.themeToggle.setAttribute('aria-label', nextLabel);
+    el.themeToggle.title = nextLabel;
+  }
+  if (persist) {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, state.theme);
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
+function initTheme() {
+  const prefersLightQuery = window.matchMedia?.('(prefers-color-scheme: light)');
+  const initial = resolveInitialTheme(getSavedTheme(), Boolean(prefersLightQuery?.matches));
+  applyTheme(initial);
+  prefersLightQuery?.addEventListener?.('change', (e) => {
+    if (!getSavedTheme()) {
+      applyTheme(e.matches ? 'light' : 'dark');
+    }
+  });
+  el.themeToggle?.addEventListener('click', () => {
+    applyTheme(getNextTheme(state.theme), { persist: true });
+  });
+}
 
 function setDrawerOpen(open) {
   el.sidebar.classList.toggle('open', open);
@@ -436,7 +489,7 @@ async function mountWidget(mixcloudKey, autoplay = false) {
   if (!state.widget) {
     const iframe = document.createElement('iframe');
     iframe.allow = 'autoplay; encrypted-media';
-    iframe.src = `https://player-widget.mixcloud.com/widget/iframe/?hide_cover=1&mini=1&autoplay=${autoplay ? 1 : 0}&feed=${encodeURIComponent(mixcloudKey)}`;
+    iframe.src = buildMixcloudEmbedUrl(mixcloudKey, { autoplay, theme: state.theme });
     el.playerMount.innerHTML = '';
     el.playerMount.appendChild(iframe);
 
@@ -1189,4 +1242,5 @@ async function init() {
   }
 }
 
+initTheme();
 init();

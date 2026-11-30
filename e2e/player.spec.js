@@ -430,3 +430,40 @@ test('loads Pico.css and applies dark/light themes from prefers-color-scheme', a
   expect(lightStyles.metaColor).toBe('#f8f9fb');
   expect(lightStyles.bg).not.toBe(darkStyles.bg);
 });
+
+test('toggles dark and light mode, persists preference across reload, and styles Mixcloud embed', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+
+  const toggle = page.locator('#theme-toggle');
+  await expect(toggle).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(toggle).toHaveAttribute('aria-label', 'Switch to light mode');
+
+  const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+
+  await toggle.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(toggle).toHaveAttribute('aria-label', 'Switch to dark mode');
+  const afterLight = await page.evaluate(() => ({
+    bg: getComputedStyle(document.body).backgroundColor,
+    saved: localStorage.getItem('theme'),
+    metaColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+  }));
+  expect(afterLight.bg).not.toBe(darkBg);
+  expect(afterLight.saved).toBe('light');
+  expect(afterLight.metaColor).toBe('#f8f9fb');
+
+  // Reloading keeps explicit light mode even when OS prefers dark, and mounts light Mixcloud widget
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('#player-mount iframe')).toHaveAttribute('src', /light=1/);
+
+  // Toggle back to dark and verify persistence
+  await toggle.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(toggle).toHaveAttribute('aria-label', 'Switch to light mode');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('#player-mount iframe')).not.toHaveAttribute('src', /light=1/);
+});
