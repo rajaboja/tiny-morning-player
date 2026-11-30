@@ -205,7 +205,7 @@ export function getNextTheme(currentTheme) {
 }
 
 export function getThemeMetaColor(theme) {
-  return theme === 'light' ? '#f8f9fb' : '#161922';
+  return theme === 'light' ? '#ffffff' : '#181c25';
 }
 
 export function buildMixcloudEmbedUrl(mixcloudKey, { autoplay = false, theme = 'dark' } = {}) {

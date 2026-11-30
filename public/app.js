@@ -150,6 +150,7 @@ function setSidebarTab(tab) {
   el.sidebarTabs.forEach((btn) => {
     const active = btn.dataset.tab === tab;
     btn.classList.toggle('active', active);
+    btn.classList.toggle('secondary', !active);
     btn.setAttribute('aria-selected', String(active));
   });
   const showLists = tab === 'lists';
@@ -388,19 +389,19 @@ function renderCollectionHeader() {
     if (state.renamingList) {
       el.collectionTitle.innerHTML = '';
       el.collectionActions.innerHTML = `
-        <form id="rename-list-form" class="create-list-form" style="padding:0;border:0;">
+        <form id="rename-list-form" role="group">
           <input id="rename-list-input" type="text" value="${escapeHtml(list.name)}" maxlength="120" required>
-          <button type="submit" class="primary-btn">Save</button>
-          <button type="button" id="cancel-rename-btn" class="secondary-btn">Cancel</button>
+          <button type="submit">Save</button>
+          <button type="button" id="cancel-rename-btn" class="secondary outline">Cancel</button>
         </form>
       `;
       document.getElementById('rename-list-input')?.focus();
     } else {
       el.collectionTitle.textContent = list.name;
       el.collectionActions.innerHTML = `
-        <button type="button" id="share-list-btn" class="secondary-btn">${SHARE_ICON_SVG} Share list</button>
-        <button type="button" id="rename-list-btn" class="secondary-btn">Rename</button>
-        <button type="button" id="delete-list-btn" class="danger-btn">Delete</button>
+        <button type="button" id="share-list-btn" class="secondary outline">${SHARE_ICON_SVG} Share list</button>
+        <button type="button" id="rename-list-btn" class="secondary outline">Rename</button>
+        <button type="button" id="delete-list-btn" class="outline danger-btn">Delete</button>
       `;
     }
     return;
@@ -668,11 +669,8 @@ async function selectEpisode(ep, options = {}) {
       }
       el.tracklistContainer.innerHTML = `
         <div class="status">
-          No tracklist available for ${escapeHtml(ep.date || 'this episode')}.
-          <br><br>
-          <button type="button" id="play-full-ep" class="play-btn" style="width:auto;padding:6px 14px;border-radius:6px;">
-            Play full episode on Mixcloud
-          </button>
+          <p>No tracklist available for ${escapeHtml(ep.date || 'this episode')}.</p>
+          <button type="button" id="play-full-ep">Play full episode on Mixcloud</button>
         </div>
       `;
       document.getElementById('play-full-ep')?.addEventListener('click', () => {
@@ -861,7 +859,7 @@ function renderListModalOptions() {
   el.listModalOptions.innerHTML = state.lists.map((l) => {
     const inList = state.listMembershipCache.get(l.id)?.has(key) || false;
     return `
-      <button type="button" class="modal-list-row ${inList ? 'in-list' : ''}" data-modal-list-id="${escapeHtml(l.id)}">
+      <button type="button" class="modal-list-row outline ${inList ? 'in-list' : 'secondary'}" data-modal-list-id="${escapeHtml(l.id)}">
         <span>${escapeHtml(l.name)}</span>
         <span class="badge">${inList ? 'Added' : '+ Add'}</span>
       </button>
@@ -873,15 +871,15 @@ async function openListModal(item) {
   state.modalTrack = item;
   el.listModalTrack.textContent = formatTrackLabel(item);
   el.modalNewListName.value = '';
-  el.listModal.classList.remove('hidden');
-  el.listModalOptions.innerHTML = '<div class="status" style="padding:12px;">Loading lists...</div>';
+  el.listModal.open = true;
+  el.listModalOptions.innerHTML = '<div class="status">Loading lists...</div>';
   await hydrateModalMembership();
   renderListModalOptions();
 }
 
 function closeListModal() {
   state.modalTrack = null;
-  el.listModal.classList.add('hidden');
+  el.listModal.open = false;
 }
 
 async function copyToClipboard(text) {
@@ -983,7 +981,7 @@ el.drawerBackdrop.addEventListener('click', () => setDrawerOpen(false));
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!el.listModal.classList.contains('hidden')) {
+    if (el.listModal.open) {
       closeListModal();
       return;
     }

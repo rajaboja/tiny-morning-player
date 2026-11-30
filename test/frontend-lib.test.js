@@ -214,8 +214,8 @@ describe('frontend pure helpers (public/lib.js)', () => {
     assert.equal(getNextTheme('light'), 'dark');
     assert.equal(getNextTheme('other'), 'dark');
 
-    assert.equal(getThemeMetaColor('dark'), '#161922');
-    assert.equal(getThemeMetaColor('light'), '#f8f9fb');
+    assert.equal(getThemeMetaColor('dark'), '#181c25');
+    assert.equal(getThemeMetaColor('light'), '#ffffff');
   });
 
   it('builds Mixcloud embed URL with optional autoplay and light theme', () => {
