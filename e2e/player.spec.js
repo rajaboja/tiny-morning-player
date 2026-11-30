@@ -234,13 +234,13 @@ test('creates, persists, shares, renames, deep-links, and deletes custom lists',
 
   // Add track 2 from episode 1 via modal and create a new list on the spot
   await page.locator('.track-row').nth(1).locator('.list-add-btn').click();
-  await expect(page.locator('dialog#list-modal')).toBeVisible();
+  await expect(page.locator('#list-modal')).toBeVisible();
   await page.locator('#modal-new-list-name').fill('Morning Coffee');
   await page.locator('#modal-create-list-form button[type="submit"]').click();
   await expect(page.locator('#list-modal-options .modal-list-row')).toHaveCount(1);
   await expect(page.locator('#list-modal-options .modal-list-row').first()).toHaveClass(/in-list/);
   await page.locator('#list-modal-close').click();
-  await expect(page.locator('dialog#list-modal')).toBeHidden();
+  await expect(page.locator('#list-modal')).toBeHidden();
 
   // Switch to episode 2 and add track 2 to the existing list
   await page.locator('.episode-item', { hasText: 'Jan 03, 2026' }).click();
@@ -406,64 +406,4 @@ test('waits for widget.ready when clicking a shared track before Mixcloud initia
     seeks: window.__mixcloudMock.seeks,
   }))).toEqual({ plays: 1, seeks: [300] });
   await expect(page.locator('#player-status')).not.toContainText('did not auto-seek');
-});
-
-test('loads Pico.css and applies dark/light themes from prefers-color-scheme', async ({ page }) => {
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  const darkStyles = await page.evaluate(() => ({
-    picoFont: getComputedStyle(document.documentElement).getPropertyValue('--pico-font-family').trim(),
-    bg: getComputedStyle(document.documentElement).backgroundColor,
-    metaColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
-  }));
-  expect(darkStyles.picoFont.length).toBeGreaterThan(0);
-  expect(darkStyles.metaColor).toBe('#181c25');
-
-  await page.emulateMedia({ colorScheme: 'light' });
-  await page.goto('/');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  const lightStyles = await page.evaluate(() => ({
-    bg: getComputedStyle(document.documentElement).backgroundColor,
-    metaColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
-  }));
-  expect(lightStyles.metaColor).toBe('#ffffff');
-  expect(lightStyles.bg).not.toBe(darkStyles.bg);
-});
-
-test('toggles dark and light mode, persists preference across reload, and styles Mixcloud embed', async ({ page }) => {
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
-
-  const toggle = page.locator('#theme-toggle');
-  await expect(toggle).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(toggle).toHaveAttribute('aria-label', 'Switch to light mode');
-
-  const darkBg = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
-
-  await toggle.click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await expect(toggle).toHaveAttribute('aria-label', 'Switch to dark mode');
-  const afterLight = await page.evaluate(() => ({
-    bg: getComputedStyle(document.documentElement).backgroundColor,
-    saved: localStorage.getItem('theme'),
-    metaColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
-  }));
-  expect(afterLight.bg).not.toBe(darkBg);
-  expect(afterLight.saved).toBe('light');
-  expect(afterLight.metaColor).toBe('#ffffff');
-
-  // Reloading keeps explicit light mode even when OS prefers dark, and mounts light Mixcloud widget
-  await page.reload();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await expect(page.locator('#player-mount iframe')).toHaveAttribute('src', /light=1/);
-
-  // Toggle back to dark and verify persistence
-  await toggle.click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(toggle).toHaveAttribute('aria-label', 'Switch to light mode');
-  await page.reload();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.locator('#player-mount iframe')).not.toHaveAttribute('src', /light=1/);
 });

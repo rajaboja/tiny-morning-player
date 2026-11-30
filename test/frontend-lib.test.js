@@ -17,10 +17,6 @@ import {
   evaluateSeekProgress,
   SEEK_MAX_ATTEMPTS,
   SEEK_WINDOW_MS,
-  resolveInitialTheme,
-  getNextTheme,
-  getThemeMetaColor,
-  buildMixcloudEmbedUrl,
 } from '../public/lib.js';
 
 describe('frontend pure helpers (public/lib.js)', () => {
@@ -200,32 +196,5 @@ describe('frontend pure helpers (public/lib.js)', () => {
     const capped = evaluateSeekAttempt(pending, key, t, 3600);
     assert.equal(capped.action, 'clear');
     assert.equal(capped.nextPending, null);
-  });
-
-  it('resolves initial theme, toggles between dark and light, and returns theme-color meta', () => {
-    assert.equal(resolveInitialTheme('light', false), 'light');
-    assert.equal(resolveInitialTheme('dark', true), 'dark');
-    assert.equal(resolveInitialTheme(null, true), 'light');
-    assert.equal(resolveInitialTheme(null, false), 'dark');
-    assert.equal(resolveInitialTheme('invalid', true), 'light');
-    assert.equal(resolveInitialTheme('', false), 'dark');
-
-    assert.equal(getNextTheme('dark'), 'light');
-    assert.equal(getNextTheme('light'), 'dark');
-    assert.equal(getNextTheme('other'), 'dark');
-
-    assert.equal(getThemeMetaColor('dark'), '#181c25');
-    assert.equal(getThemeMetaColor('light'), '#ffffff');
-  });
-
-  it('builds Mixcloud embed URL with optional autoplay and light theme', () => {
-    assert.equal(
-      buildMixcloudEmbedUrl('/bob-boilen/ep-1/', { autoplay: false, theme: 'dark' }),
-      'https://player-widget.mixcloud.com/widget/iframe/?hide_cover=1&mini=1&autoplay=0&feed=%2Fbob-boilen%2Fep-1%2F',
-    );
-    assert.equal(
-      buildMixcloudEmbedUrl('/bob-boilen/ep-1/', { autoplay: true, theme: 'light' }),
-      'https://player-widget.mixcloud.com/widget/iframe/?hide_cover=1&mini=1&light=1&autoplay=1&feed=%2Fbob-boilen%2Fep-1%2F',
-    );
   });
 });

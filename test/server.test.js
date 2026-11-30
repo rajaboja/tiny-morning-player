@@ -140,7 +140,6 @@ describe('HTTP API and SSR share meta', () => {
     const index = await fetch(`${srv.baseUrl}/`);
     assert.equal(index.status, 200);
     assert.match(index.headers.get('content-type'), /text\/html/);
-    assert.match(await index.text(), /cdn\.jsdelivr\.net\/npm\/@picocss\/pico@2\/css\/pico\.pumpkin\.min\.css/);
 
     const libJs = await fetch(`${srv.baseUrl}/lib.js`);
     assert.equal(libJs.status, 200);
@@ -149,9 +148,6 @@ describe('HTTP API and SSR share meta', () => {
     const css = await fetch(`${srv.baseUrl}/styles.css`);
     assert.equal(css.status, 200);
     assert.match(css.headers.get('content-type'), /text\/css/);
-
-    const removedVendor = await fetch(`${srv.baseUrl}/vendor/pico.min.css`);
-    assert.equal(removedVendor.status, 404);
 
     const post = await fetch(`${srv.baseUrl}/api/episodes`, { method: 'POST' });
     assert.equal(post.status, 405);
