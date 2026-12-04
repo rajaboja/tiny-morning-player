@@ -2,6 +2,8 @@ import {
   formatDuration,
   escapeHtml,
   formatEpisodeLength,
+  formatEpisodeDate,
+  extractEpisodeSubtitle,
   formatTrackLabel,
   parseDeepLink,
   buildTrackUrl,
@@ -216,15 +218,21 @@ function renderEpisodes() {
   el.episodeList.innerHTML = state.episodes.map((ep, idx) => {
     const isActive = state.view === 'episode' && state.selectedEpisode?.mixcloudKey === ep.mixcloudKey;
     const dur = formatEpisodeLength(ep.audioLength);
-    const tag = dur ? `<span class="episode-tag">${escapeHtml(dur)}</span>` : '';
+    const formattedDate = formatEpisodeDate(ep.date);
+    const primary = formattedDate || ep.date || ep.name || 'Unknown date';
+    const subtitle = formattedDate || ep.date ? extractEpisodeSubtitle(ep.name) : '';
+    const durHtml = dur ? `<span class="episode-duration">${escapeHtml(dur)}</span>` : '';
+    const subtitleHtml = subtitle ? `<div class="episode-name">${escapeHtml(subtitle)}</div>` : '';
     return `
-      <button type="button" class="episode-item ${isActive ? 'active' : ''}" data-idx="${idx}">
+      <button type="button" class="episode-item ${isActive ? 'active' : ''}" data-idx="${idx}" title="${escapeHtml(ep.name || primary)}">
         ${ep.picture ? `<img src="${escapeHtml(ep.picture)}" alt="" loading="lazy">` : ''}
         <div class="episode-info">
-          <div class="episode-date">${escapeHtml(ep.date || 'Unknown date')}</div>
-          <div class="episode-name">${escapeHtml(ep.name)}</div>
+          <div class="episode-row">
+            <span class="episode-date">${escapeHtml(primary)}</span>
+            ${durHtml}
+          </div>
+          ${subtitleHtml}
         </div>
-        ${tag}
       </button>
     `;
   }).join('');

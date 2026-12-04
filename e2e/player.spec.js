@@ -68,10 +68,12 @@ test('loads episodes, switches episodes, and handles empty tracklists', async ({
   await page.goto('/');
 
   await expect(page.locator('#episode-count')).toHaveText('3');
+  await expect(page.locator('.episode-item').first().locator('.episode-date')).toHaveText('Jan 10, 2026');
+  await expect(page.locator('.episode-item').first().locator('.episode-name')).toHaveCount(0);
   await expect(page.locator('#ep-title')).toHaveText('My Tiny Morning Show - Jan 10, 2026');
   await expect(page.locator('.track-row')).toHaveCount(3);
 
-  await page.locator('.episode-item', { hasText: 'Jan 03, 2026' }).click();
+  await page.locator('.episode-item', { hasText: 'Jan 3, 2026' }).click();
   await expect(page.locator('#ep-title')).toHaveText('My Tiny Morning Show - Jan 03, 2026');
   await expect(page.locator('.track-row')).toHaveCount(2);
   await expect(page).toHaveURL(/\/\?ep=ep-morning-2$/);
@@ -180,7 +182,7 @@ test('opens and closes mobile episodes drawer', async ({ page }) => {
   await expect(page.locator('#episodes-toggle')).toHaveAttribute('aria-expanded', 'false');
 
   await page.locator('#episodes-toggle').click();
-  await page.locator('.episode-item', { hasText: 'Jan 03, 2026' }).click();
+  await page.locator('.episode-item', { hasText: 'Jan 3, 2026' }).click();
   await expect(page.locator('#sidebar')).not.toHaveClass(/open/);
 });
 
@@ -243,7 +245,7 @@ test('creates, persists, shares, renames, deep-links, and deletes custom lists',
   await expect(page.locator('#list-modal')).toBeHidden();
 
   // Switch to episode 2 and add track 2 to the existing list
-  await page.locator('.episode-item', { hasText: 'Jan 03, 2026' }).click();
+  await page.locator('.episode-item', { hasText: 'Jan 3, 2026' }).click();
   await expect(page.locator('.track-row')).toHaveCount(2);
   await page.locator('.track-row').nth(1).locator('.list-add-btn').click();
   await page.locator('#list-modal-options .modal-list-row', { hasText: 'Morning Coffee' }).click();
