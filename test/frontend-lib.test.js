@@ -4,6 +4,8 @@ import {
   formatDuration,
   escapeHtml,
   formatEpisodeLength,
+  formatEpisodeDate,
+  extractEpisodeSubtitle,
   formatTrackLabel,
   parseDeepLink,
   buildTrackUrl,
@@ -36,6 +38,43 @@ describe('frontend pure helpers (public/lib.js)', () => {
     assert.equal(formatEpisodeLength(2700), '45m');
     assert.equal(formatEpisodeLength(7200), '2h 00m');
     assert.equal(formatEpisodeLength(5460), '1h 31m');
+  });
+
+  it('formats ISO episode dates cleanly', () => {
+    assert.equal(formatEpisodeDate('2026-01-03'), 'Jan 3, 2026');
+    assert.equal(formatEpisodeDate('2025-12-27'), 'Dec 27, 2025');
+    assert.equal(formatEpisodeDate(''), '');
+    assert.equal(formatEpisodeDate('invalid'), '');
+  });
+
+  it('extracts unique episode subtitles while stripping show, host, and date boilerplate', () => {
+    assert.equal(extractEpisodeSubtitle('December 2 2026 - My Tiny Morning Show - Host Bob Boilen'), '');
+    assert.equal(extractEpisodeSubtitle('Occtober 7 2026 - My Tiny Morning Show - Host Bob Boilen'), '');
+    assert.equal(extractEpisodeSubtitle('20260826 - My Tiny Morning Show - Host Bob Boilen'), '');
+    assert.equal(extractEpisodeSubtitle('20240724 v2 - My Tiny Morning Show - Host Bob Boilen'), '');
+    assert.equal(extractEpisodeSubtitle('April 1, 2026 (fixed) - My Tiny Morning Show - Host Bob Boilen'), '');
+    assert.equal(extractEpisodeSubtitle('April 23, 2025, My Tiny Morning Show - Host Bob Boilen'), '');
+    assert.equal(extractEpisodeSubtitle('My Tiny Morning Show - Jan 10, 2026'), '');
+    assert.equal(
+      extractEpisodeSubtitle('Musicians Who Left Us Too Soon  - My Tiny Morning Show - Host Bob Boilen'),
+      'Musicians Who Left Us Too Soon',
+    );
+    assert.equal(
+      extractEpisodeSubtitle('Christmas with Bob Boilen - My Tiny Morning Show 2025'),
+      'Christmas with Bob Boilen',
+    );
+    assert.equal(
+      extractEpisodeSubtitle("Bob Boilen's Favorite ALBUMS of 2023 - on My Tiny Morning Show"),
+      "Bob Boilen's Favorite ALBUMS of 2023",
+    );
+    assert.equal(
+      extractEpisodeSubtitle('Epic Songs - April 30, 2025 - My Tiny Morning Show - Bob Boilen host'),
+      'Epic Songs',
+    );
+    assert.equal(
+      extractEpisodeSubtitle('September, 4 2024 - My Tiny Morning Show (HIgh School Songs) - Host Bob Boilen'),
+      'HIgh School Songs',
+    );
   });
 
   it('formats track labels and escapes HTML', () => {

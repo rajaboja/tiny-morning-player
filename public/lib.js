@@ -17,12 +17,46 @@ export function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const EPISODE_DATE_SEGMENT_RE = /^(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|occ?t(?:ober)?|nov(?:ember)?|dec(?:ember)?)[,\s]+\d{1,2}(?:st|nd|rd|th)?[,\s]+\d{4}|\d{4}-?\d{2}-?\d{2})(?:\s*(?:\(fixed\)|v\d+))?$/i;
+const EPISODE_HOST_SEGMENT_RE = /^(?:(?:with\s+)?(?:host(?:ed\s+by)?)[,:\s]+)?bob\s+boilen(?:\s*,?\s*(?:host|picks))?$/i;
+const EPISODE_SHOW_SEGMENT_RE = /^(?:on\s+)?my\s+tiny\s+morning\s+show(?:\s+\d{4})?(?:\s*\(([^)]+)\))?$/i;
+
 export function formatEpisodeLength(seconds) {
   if (!seconds) return '';
   const mins = Math.round(seconds / 60);
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`;
+}
+
+export function formatEpisodeDate(isoDate) {
+  const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return '';
+  return `${SHORT_MONTHS[monthIdx]} ${day}, ${m[1]}`;
+}
+
+export function extractEpisodeSubtitle(name) {
+  if (!name) return '';
+  const rawSegments = String(name)
+    .split(/\s+[-–—]\s+|,\s+(?=(?:on\s+)?my\s+tiny\s+morning\s+show\b)/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const kept = [];
+  for (const seg of rawSegments) {
+    const showMatch = seg.match(EPISODE_SHOW_SEGMENT_RE);
+    if (showMatch) {
+      if (showMatch[1]?.trim()) kept.push(showMatch[1].trim());
+      continue;
+    }
+    if (EPISODE_HOST_SEGMENT_RE.test(seg)) continue;
+    if (EPISODE_DATE_SEGMENT_RE.test(seg)) continue;
+    kept.push(seg);
+  }
+  return kept.join(' — ');
 }
 
 export function formatTrackLabel(track) {
