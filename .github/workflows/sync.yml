@@ -41,3 +41,8 @@ jobs:
           else
             node scripts/sync.js --require-remote
           fi
+      - name: Validate database track timestamps
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: npm run test:data
