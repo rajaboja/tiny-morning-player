@@ -3,6 +3,7 @@ node_modules/
 *.log
 playwright-report/
 test-results/
+dist/
 data/
 *.db
 *.db-wal
