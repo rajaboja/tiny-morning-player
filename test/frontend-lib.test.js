@@ -10,6 +10,9 @@ import {
   parseDeepLink,
   buildTrackUrl,
   buildListUrl,
+  buildSharedListUrl,
+  encodeSharedList,
+  decodeSharedList,
   makeTrackKey,
   resolveTrackIndexByTime,
   filterTracks,
@@ -89,41 +92,104 @@ describe('frontend pure helpers (public/lib.js)', () => {
     assert.deepEqual(parseDeepLink('?ep=my-show&track=3'), {
       ep: 'my-show',
       list: null,
+      shared: null,
       trackIndex: 2,
       seconds: null,
     });
     assert.deepEqual(parseDeepLink('?ep= my-show &t=245'), {
       ep: 'my-show',
       list: null,
+      shared: null,
       trackIndex: null,
       seconds: 245,
     });
     assert.deepEqual(parseDeepLink('?list=abc123'), {
       ep: null,
       list: 'abc123',
+      shared: null,
+      trackIndex: null,
+      seconds: null,
+    });
+    assert.deepEqual(parseDeepLink('?shared=eyJuIjoiVGVzdCJ9'), {
+      ep: null,
+      list: null,
+      shared: 'eyJuIjoiVGVzdCJ9',
       trackIndex: null,
       seconds: null,
     });
     assert.deepEqual(parseDeepLink('?ep=my-show&track=0&t=abc'), {
       ep: 'my-show',
       list: null,
+      shared: null,
       trackIndex: null,
       seconds: null,
     });
     assert.deepEqual(parseDeepLink(''), {
       ep: null,
       list: null,
+      shared: null,
       trackIndex: null,
       seconds: null,
     });
   });
 
-  it('builds canonical episode, track, and list share URLs and track keys', () => {
+  it('builds canonical episode, track, and list share URLs for root and subpath origins', () => {
     assert.equal(buildTrackUrl('https://player.example.com', 'ep-1'), 'https://player.example.com/?ep=ep-1');
     assert.equal(buildTrackUrl('https://player.example.com', 'ep-1', 0), 'https://player.example.com/?ep=ep-1&track=1');
     assert.equal(buildTrackUrl('https://player.example.com', 'ep-1', 4), 'https://player.example.com/?ep=ep-1&track=5');
+    assert.equal(
+      buildTrackUrl('https://rajaboja.github.io/tiny-morning-player/', 'ep-1', 2),
+      'https://rajaboja.github.io/tiny-morning-player/?ep=ep-1&track=3',
+    );
+    assert.equal(
+      buildTrackUrl('https://rajaboja.github.io/tiny-morning-player/index.html', 'ep-1', 2),
+      'https://rajaboja.github.io/tiny-morning-player/?ep=ep-1&track=3',
+    );
     assert.equal(buildListUrl('https://player.example.com', 'xyz99'), 'https://player.example.com/?list=xyz99');
+    assert.equal(
+      buildListUrl('https://rajaboja.github.io/tiny-morning-player/', 'xyz99'),
+      'https://rajaboja.github.io/tiny-morning-player/?list=xyz99',
+    );
     assert.equal(makeTrackKey('ep-1', 2), 'ep-1:2');
+  });
+
+  it('encodes and decodes URL-safe shared lists with UTF-8 names and validation', () => {
+    const token = encodeSharedList({
+      name: 'Café Morning ☕',
+      items: [
+        { episodeSlug: 'ep-morning-1', trackIndex: 1 },
+        { episodeSlug: 'ep-morning-2', trackIndex: 0 },
+        { episodeSlug: 'ep-morning-1', trackIndex: 1 },
+      ],
+    });
+    assert.match(token, /^[A-Za-z0-9_-]+$/);
+
+    const decoded = decodeSharedList(token);
+    assert.deepEqual(decoded, {
+      name: 'Café Morning ☕',
+      refs: [
+        { episodeSlug: 'ep-morning-1', trackIndex: 1 },
+        { episodeSlug: 'ep-morning-2', trackIndex: 0 },
+      ],
+    });
+
+    const sharedUrl = buildSharedListUrl('https://rajaboja.github.io/tiny-morning-player/', {
+      name: 'Café Morning ☕',
+      items: [{ episodeSlug: 'ep-morning-1', trackIndex: 1 }],
+    });
+    const parsedUrl = new URL(sharedUrl);
+    assert.equal(parsedUrl.origin, 'https://rajaboja.github.io');
+    assert.equal(parsedUrl.pathname, '/tiny-morning-player/');
+    assert.deepEqual(decodeSharedList(parsedUrl.searchParams.get('shared')), {
+      name: 'Café Morning ☕',
+      refs: [{ episodeSlug: 'ep-morning-1', trackIndex: 1 }],
+    });
+
+    assert.equal(decodeSharedList(''), null);
+    assert.equal(decodeSharedList('not-valid-base64!!!'), null);
+    assert.equal(decodeSharedList(Buffer.from('{"n":""}').toString('base64url')), null);
+    assert.equal(decodeSharedList(Buffer.from('{"n":"Bad","t":[["../evil",0]]}').toString('base64url')), null);
+    assert.equal(decodeSharedList('a'.repeat(9000)), null);
   });
 
   it('resolves active track index from playback time and sync offset', () => {

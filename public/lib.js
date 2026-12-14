@@ -64,20 +64,58 @@ export function formatTrackLabel(track) {
   return track.song || track.artist || 'Track';
 }
 
+const SLUG_RE = /^[a-z0-9-]+$/i;
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+const MAX_SHARED_TOKEN_LEN = 8192;
+
+function resolveAppBaseUrl(baseUrl) {
+  const url = new URL('./', baseUrl);
+  url.search = '';
+  url.hash = '';
+  return url;
+}
+
+function encodeUtf8Base64Url(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function decodeUtf8Base64Url(token) {
+  if (typeof token !== 'string' || !token || token.length > MAX_SHARED_TOKEN_LEN || !BASE64URL_RE.test(token)) {
+    return null;
+  }
+  const padded = token.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (token.length % 4)) % 4);
+  try {
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 export function parseDeepLink(search) {
   const params = new URLSearchParams(search);
   const ep = params.get('ep')?.trim() || null;
   const list = params.get('list')?.trim() || null;
+  const shared = params.get('shared')?.trim() || null;
   const trackRaw = params.get('track')?.trim() || '';
   const tRaw = params.get('t')?.trim() || '';
   const trackNum = /^\d+$/.test(trackRaw) ? Number(trackRaw) : null;
   const trackIndex = trackNum && trackNum >= 1 ? trackNum - 1 : null;
   const seconds = /^\d+$/.test(tRaw) ? Number(tRaw) : null;
-  return { ep, list, trackIndex, seconds };
+  return { ep, list, shared, trackIndex, seconds };
 }
 
-export function buildTrackUrl(origin, epSlug, trackIdx = null) {
-  const url = new URL('/', origin);
+export function buildTrackUrl(baseUrl, epSlug, trackIdx = null) {
+  const url = resolveAppBaseUrl(baseUrl);
   if (epSlug) url.searchParams.set('ep', epSlug);
   if (trackIdx !== null && trackIdx >= 0) {
     url.searchParams.set('track', String(trackIdx + 1));
@@ -85,9 +123,61 @@ export function buildTrackUrl(origin, epSlug, trackIdx = null) {
   return url.toString();
 }
 
-export function buildListUrl(origin, listId) {
-  const url = new URL('/', origin);
+export function buildListUrl(baseUrl, listId) {
+  const url = resolveAppBaseUrl(baseUrl);
   if (listId) url.searchParams.set('list', listId);
+  return url.toString();
+}
+
+export function encodeSharedList(list) {
+  const name = String(list?.name || '').trim().slice(0, 120);
+  if (!name) return '';
+  const seen = new Set();
+  const tracks = [];
+  for (const item of list?.items || []) {
+    const slug = String(item?.episodeSlug || '').trim();
+    const trackIndex = Number(item?.trackIndex);
+    if (!SLUG_RE.test(slug) || !Number.isInteger(trackIndex) || trackIndex < 0) continue;
+    const key = `${slug}:${trackIndex}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tracks.push([slug, trackIndex]);
+  }
+  return encodeUtf8Base64Url(JSON.stringify({ n: name, t: tracks }));
+}
+
+export function decodeSharedList(token) {
+  const raw = decodeUtf8Base64Url(token);
+  if (!raw) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const name = typeof parsed.n === 'string' ? parsed.n.trim().slice(0, 120) : '';
+  if (!name || !Array.isArray(parsed.t)) return null;
+
+  const seen = new Set();
+  const refs = [];
+  for (const entry of parsed.t) {
+    if (!Array.isArray(entry) || entry.length !== 2) return null;
+    const slug = typeof entry[0] === 'string' ? entry[0].trim() : '';
+    const trackIndex = entry[1];
+    if (!SLUG_RE.test(slug) || !Number.isInteger(trackIndex) || trackIndex < 0) return null;
+    const key = `${slug}:${trackIndex}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refs.push({ episodeSlug: slug, trackIndex });
+  }
+  return { name, refs };
+}
+
+export function buildSharedListUrl(baseUrl, list) {
+  const url = resolveAppBaseUrl(baseUrl);
+  const token = encodeSharedList(list);
+  if (token) url.searchParams.set('shared', token);
   return url.toString();
 }
 
