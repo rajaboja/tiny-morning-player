@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "sync": "node scripts/sync.js",
+    "build:site": "node --env-file-if-exists=.env scripts/build-site.js",
     "test": "node --test test/*.test.js",
     "test:data": "node --env-file-if-exists=.env --test test/integrity/*.test.js",
     "test:e2e": "playwright test"
