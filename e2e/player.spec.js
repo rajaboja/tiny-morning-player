@@ -64,7 +64,12 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test('loads episodes, switches episodes, and handles empty tracklists', async ({ page }) => {
+test('loads episodes, switches episodes via HTMX partial swap, and handles empty tracklists', async ({ page }) => {
+  const partialRequests = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/partials/episodes/')) partialRequests.push(req.url());
+  });
+
   await page.goto('/');
 
   await expect(page.locator('#episode-count')).toHaveText('3');
@@ -73,10 +78,17 @@ test('loads episodes, switches episodes, and handles empty tracklists', async ({
   await expect(page.locator('#ep-title')).toHaveText('My Tiny Morning Show - Jan 10, 2026');
   await expect(page.locator('.track-row')).toHaveCount(3);
 
+  // Mark the persistent player footer so we verify HTMX swaps do not destroy it
+  await page.evaluate(() => {
+    document.querySelector('footer.player-bar').dataset.persisted = 'yes';
+  });
+
   await page.locator('.episode-item', { hasText: 'Jan 3, 2026' }).click();
   await expect(page.locator('#ep-title')).toHaveText('My Tiny Morning Show - Jan 03, 2026');
   await expect(page.locator('.track-row')).toHaveCount(2);
   await expect(page).toHaveURL(/\/\?ep=ep-morning-2$/);
+  expect(partialRequests.some((u) => u.endsWith('/partials/episodes/ep-morning-2.html'))).toBe(true);
+  await expect(page.locator('footer.player-bar')).toHaveAttribute('data-persisted', 'yes');
 
   await page.locator('.episode-item', { hasText: 'Dec 27, 2025' }).click();
   await expect(page.locator('#play-full-ep')).toBeVisible();
@@ -218,7 +230,7 @@ test('persists favorited tracks across reloads and plays from Favorites view', a
   await expect(page.locator('#favorites-count')).toHaveText('0');
 });
 
-test('creates, persists, shares, renames, deep-links, and deletes custom lists', async ({ page }) => {
+test('creates, persists in localStorage, shares via URL, renames, deep-links, and deletes custom lists', async ({ page, browser }) => {
   await page.addInitScript(() => {
     window.__copiedText = null;
     Object.defineProperty(navigator, 'clipboard', {
@@ -253,7 +265,7 @@ test('creates, persists, shares, renames, deep-links, and deletes custom lists',
   await page.keyboard.press('Escape');
   await expect(page.locator('#list-modal')).toBeHidden();
 
-  // Reload to verify DB persistence
+  // Reload to verify localStorage persistence
   await page.reload();
   await expect(page.locator('#lists-count')).toHaveText('1');
 
@@ -265,23 +277,40 @@ test('creates, persists, shares, renames, deep-links, and deletes custom lists',
   await expect(page.locator('.saved-track-row')).toHaveCount(2);
   await expect(page).toHaveURL(/\/\?list=[a-zA-Z0-9_-]+$/);
 
-  // Share list URL
+  // Share list URL (URL-encoded ?shared=<token>)
   await page.locator('#share-list-btn').click();
   const copiedListUrl = await page.evaluate(() => window.__copiedText);
-  expect(copiedListUrl).toMatch(/^http:\/\/127\.0\.0\.1:3100\/\?list=[a-zA-Z0-9_-]+$/);
+  expect(copiedListUrl).toMatch(/^http:\/\/127\.0\.0\.1:3100\/\?shared=[A-Za-z0-9_-]+$/);
 
-  // Play track from list
+  // Play track from local list
   await page.locator('.saved-track-row').nth(1).click();
   await expect(page.locator('#player-status')).toContainText('Stereolab — French Disko');
   const seeks = await page.evaluate(() => window.__mixcloudMock.seeks);
   expect(seeks).toContain(240);
 
-  // Open shared list deep link directly
-  await page.goto(copiedListUrl);
-  await expect(page.locator('#collection-title')).toHaveText('Morning Coffee');
-  await expect(page.locator('.saved-track-row')).toHaveCount(2);
+  // Open shared list URL in a brand-new context with empty localStorage (simulates another user)
+  const recipientCtx = await browser.newContext();
+  const recipientPage = await recipientCtx.newPage();
+  await recipientPage.route('https://widget.mixcloud.com/media/js/widgetApi.js', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/javascript', body: MIXCLOUD_STUB_JS }),
+  );
+  await recipientPage.route('https://player-widget.mixcloud.com/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body>mock player</body></html>' }),
+  );
+  await recipientPage.goto(copiedListUrl);
+  await expect(recipientPage.locator('#collection-title')).toHaveText('Morning Coffee');
+  await expect(recipientPage.locator('.saved-track-row')).toHaveCount(2);
+  await expect(recipientPage.locator('#lists-count')).toHaveText('0');
 
-  // Rename list
+  // Recipient can play a track and save the shared list into their own localStorage
+  await recipientPage.locator('.saved-track-row').nth(1).click();
+  await expect(recipientPage.locator('#player-status')).toContainText('Stereolab — French Disko');
+  await recipientPage.locator('#save-shared-list-btn').click();
+  await expect(recipientPage.locator('#lists-count')).toHaveText('1');
+  await expect(recipientPage).toHaveURL(/\/\?list=[a-zA-Z0-9_-]+$/);
+  await recipientCtx.close();
+
+  // Rename local list
   await page.locator('#rename-list-btn').click();
   await page.locator('#rename-list-input').fill('Sunday Coffee');
   await page.locator('#rename-list-form button[type="submit"]').click();
@@ -291,8 +320,10 @@ test('creates, persists, shares, renames, deep-links, and deletes custom lists',
   await page.locator('.saved-track-row').first().locator('.remove-item-btn').click();
   await expect(page.locator('.saved-track-row')).toHaveCount(1);
 
-  // Unknown list deep link falls back gracefully
+  // Unknown list and corrupt shared list deep links fall back gracefully
   await page.goto('/?list=does-not-exist');
+  await expect(page.locator('#player-status')).toContainText('Shared list not found; showing latest episode.');
+  await page.goto('/?shared=not-valid!!!');
   await expect(page.locator('#player-status')).toContainText('Shared list not found; showing latest episode.');
 
   // Open renamed list and delete it
@@ -300,6 +331,32 @@ test('creates, persists, shares, renames, deep-links, and deletes custom lists',
   await page.locator('.list-item', { hasText: 'Sunday Coffee' }).click();
   await page.locator('#delete-list-btn').click();
   await expect(page.locator('#lists-count')).toHaveText('0');
+});
+
+test('works seamlessly under a GitHub Pages subpath (/tiny-morning-player/)', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__copiedText = null;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text) => {
+          window.__copiedText = text;
+        },
+      },
+    });
+  });
+
+  await page.goto('/tiny-morning-player/');
+  await expect(page.locator('#ep-title')).toHaveText('My Tiny Morning Show - Jan 10, 2026');
+  await expect(page.locator('.track-row')).toHaveCount(3);
+
+  await page.locator('.episode-item', { hasText: 'Jan 3, 2026' }).click();
+  await expect(page.locator('#ep-title')).toHaveText('My Tiny Morning Show - Jan 03, 2026');
+  await expect(page).toHaveURL(/\/tiny-morning-player\/\?ep=ep-morning-2$/);
+
+  await page.locator('.track-row').nth(1).locator('.share-btn').click();
+  const copied = await page.evaluate(() => window.__copiedText);
+  expect(copied).toBe('http://127.0.0.1:3100/tiny-morning-player/?ep=ep-morning-2&track=2');
 });
 
 test('re-seeks to shared track timestamp after uninitialized Mixcloud cold-start reset', async ({ page }) => {

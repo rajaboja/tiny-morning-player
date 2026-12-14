@@ -17,7 +17,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'PORT=3100 node e2e/test-server.js',
+    command: 'PORT=3100 node e2e/static-server.js',
     url: 'http://127.0.0.1:3100/health',
     reuseExistingServer: !process.env.CI,
   },

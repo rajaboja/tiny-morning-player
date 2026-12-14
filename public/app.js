@@ -1,13 +1,11 @@
 import {
   formatDuration,
   escapeHtml,
-  formatEpisodeLength,
-  formatEpisodeDate,
-  extractEpisodeSubtitle,
   formatTrackLabel,
   parseDeepLink,
   buildTrackUrl,
-  buildListUrl,
+  buildSharedListUrl,
+  decodeSharedList,
   makeTrackKey,
   resolveTrackIndexByTime,
   filterTracks,
@@ -20,6 +18,7 @@ import {
   getThemeMetaColor,
   buildMixcloudEmbedUrl,
 } from './lib.js';
+import { createLocalStore } from './storage.js';
 
 const DEFAULT_TITLE = document.title;
 const SHARE_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>';
@@ -31,18 +30,22 @@ const TRASH_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" s
 const SUN_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
 const MOON_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
 
+const localStore = createLocalStore();
+
 const state = {
   theme: 'dark',
   view: 'episode',
   sidebarTab: 'episodes',
   episodes: [],
+  episodesBySlug: new Map(),
   selectedEpisode: null,
   tracks: [],
+  emptyTrackSeekSeconds: 0,
   favorites: [],
   favoriteKeys: new Set(),
   lists: [],
   selectedList: null,
-  listMembershipCache: new Map(),
+  sharedList: null,
   modalTrack: null,
   renamingList: false,
   filter: '',
@@ -53,6 +56,7 @@ const state = {
   switchingCount: 0,
   playRequestId: 0,
   pendingSeek: null,
+  pendingNavigation: null,
   lastPositionSeconds: 0,
   activeTrackIndex: -1,
   activeSavedKey: null,
@@ -69,21 +73,14 @@ const el = {
   createListForm: document.getElementById('create-list-form'),
   newListName: document.getElementById('new-list-name'),
   sidebarTabs: document.querySelectorAll('.sidebar-tab'),
-  episodeHeader: document.getElementById('episode-header'),
-  epArt: document.getElementById('ep-art'),
-  epTitle: document.getElementById('ep-title'),
-  epDesc: document.getElementById('ep-desc'),
-  epMixcloudLink: document.getElementById('ep-mixcloud-link'),
-  epSpinitronLink: document.getElementById('ep-spinitron-link'),
   collectionHeader: document.getElementById('collection-header'),
   collectionTitle: document.getElementById('collection-title'),
   collectionSubtitle: document.getElementById('collection-subtitle'),
   collectionActions: document.getElementById('collection-actions'),
-  tracklistContainer: document.getElementById('tracklist-container'),
+  episodeView: document.getElementById('episode-view'),
   trackSearch: document.getElementById('track-search'),
   themeToggle: document.getElementById('theme-toggle'),
   themeMeta: document.querySelector('meta[name="theme-color"]'),
-  syncValue: document.getElementById('sync-value'),
   playerStatus: document.getElementById('player-status'),
   playerMount: document.getElementById('player-mount'),
   sidebar: document.getElementById('sidebar'),
@@ -97,6 +94,18 @@ const el = {
   modalCreateListForm: document.getElementById('modal-create-list-form'),
   modalNewListName: document.getElementById('modal-new-list-name'),
 };
+
+function getEpisodeHeader() {
+  return el.episodeView?.querySelector('#episode-header') || null;
+}
+
+function getTracklistContainer() {
+  return el.episodeView?.querySelector('#tracklist-container') || null;
+}
+
+function getSyncValueEl() {
+  return el.episodeView?.querySelector('#sync-value') || null;
+}
 
 function getSavedTheme() {
   try {
@@ -159,6 +168,14 @@ function setSidebarTab(tab) {
   el.episodeList.classList.toggle('hidden', showLists);
 }
 
+function replaceQueryUrl(params) {
+  const query = params.toString();
+  const nextUrl = query ? `${window.location.pathname}?${query}` : window.location.pathname;
+  if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+    window.history.replaceState(null, '', nextUrl);
+  }
+}
+
 function syncUrl(ep, trackIdx = null) {
   if (!ep) return;
   const params = new URLSearchParams();
@@ -170,20 +187,13 @@ function syncUrl(ep, trackIdx = null) {
   } else {
     document.title = ep.name ? `${ep.name} · My Tiny Morning Show` : DEFAULT_TITLE;
   }
-  const nextUrl = `/?${params.toString()}`;
-  if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
-    window.history.replaceState(null, '', nextUrl);
-  }
+  replaceQueryUrl(params);
 }
 
 function syncListUrl(list) {
   if (!list) return;
-  const params = new URLSearchParams({ list: list.id });
   document.title = `${list.name} · My Tiny Morning Show`;
-  const nextUrl = `/?${params.toString()}`;
-  if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
-    window.history.replaceState(null, '', nextUrl);
-  }
+  replaceQueryUrl(new URLSearchParams({ list: list.id }));
 }
 
 function buildSavedTrackPayload(ep, track, trackIdx) {
@@ -203,39 +213,19 @@ function buildSavedTrackPayload(ep, track, trackIdx) {
 }
 
 function updateCounts() {
-  el.episodeCount.textContent = String(state.episodes.length);
+  if (state.episodes.length) {
+    el.episodeCount.textContent = String(state.episodes.length);
+  }
   el.favoritesCount.textContent = String(state.favorites.length);
   el.listsCount.textContent = String(state.lists.length);
 }
 
-function renderEpisodes() {
+function updateActiveEpisodeSidebar() {
   updateCounts();
-  if (!state.episodes.length) {
-    el.episodeList.innerHTML = '<div class="status">No episodes found.</div>';
-    return;
-  }
-
-  el.episodeList.innerHTML = state.episodes.map((ep, idx) => {
-    const isActive = state.view === 'episode' && state.selectedEpisode?.mixcloudKey === ep.mixcloudKey;
-    const dur = formatEpisodeLength(ep.audioLength);
-    const formattedDate = formatEpisodeDate(ep.date);
-    const primary = formattedDate || ep.date || ep.name || 'Unknown date';
-    const subtitle = formattedDate || ep.date ? extractEpisodeSubtitle(ep.name) : '';
-    const durHtml = dur ? `<span class="episode-duration">${escapeHtml(dur)}</span>` : '';
-    const subtitleHtml = subtitle ? `<div class="episode-name">${escapeHtml(subtitle)}</div>` : '';
-    return `
-      <button type="button" class="episode-item ${isActive ? 'active' : ''}" data-idx="${idx}" title="${escapeHtml(ep.name || primary)}">
-        ${ep.picture ? `<img src="${escapeHtml(ep.picture)}" alt="" loading="lazy">` : ''}
-        <div class="episode-info">
-          <div class="episode-row">
-            <span class="episode-date">${escapeHtml(primary)}</span>
-            ${durHtml}
-          </div>
-          ${subtitleHtml}
-        </div>
-      </button>
-    `;
-  }).join('');
+  el.episodeList.querySelectorAll('.episode-item').forEach((btn) => {
+    const isActive = state.view === 'episode' && state.selectedEpisode?.slug === btn.dataset.slug;
+    btn.classList.toggle('active', isActive);
+  });
 }
 
 function renderListsSidebar() {
@@ -256,12 +246,34 @@ function renderListsSidebar() {
   }).join('');
 }
 
-function renderTracks() {
-  const ep = state.selectedEpisode;
-  const filtered = filterTracks(state.tracks, state.filter);
+function renderSyncOffsetDisplay() {
+  const syncEl = getSyncValueEl();
+  if (!syncEl) return;
+  const sign = state.syncOffsetSeconds > 0 ? '+' : '';
+  syncEl.textContent = `${sign}${state.syncOffsetSeconds}s`;
+}
 
+function renderTracks() {
+  const container = getTracklistContainer();
+  const ep = state.selectedEpisode;
+  if (!container || !ep) return;
+
+  if (!state.tracks.length) {
+    container.innerHTML = `
+      <div class="status">
+        No tracklist available for ${escapeHtml(ep.date || 'this episode')}.
+        <br><br>
+        <button type="button" id="play-full-ep" class="play-btn" style="width:auto;padding:6px 14px;border-radius:6px;">
+          Play full episode on Mixcloud
+        </button>
+      </div>
+    `;
+    return;
+  }
+
+  const filtered = filterTracks(state.tracks, state.filter);
   if (!filtered.length) {
-    el.tracklistContainer.innerHTML = '<div class="status">No matching tracks.</div>';
+    container.innerHTML = '<div class="status">No matching tracks.</div>';
     return;
   }
 
@@ -269,7 +281,7 @@ function renderTracks() {
     const effectiveOffset = Math.max(0, t.offsetSeconds + state.syncOffsetSeconds);
     const isPlaying = state.activeTrackIndex === t._idx;
     const isShared = state.sharedTrackIndex === t._idx && !isPlaying;
-    const key = ep ? makeTrackKey(ep.slug, t._idx) : '';
+    const key = makeTrackKey(ep.slug, t._idx);
     const isFav = state.favoriteKeys.has(key);
     const label = formatTrackLabel(t);
     return `
@@ -296,7 +308,7 @@ function renderTracks() {
     `;
   }).join('');
 
-  el.tracklistContainer.innerHTML = `
+  container.innerHTML = `
     <table class="track-table">
       <thead>
         <tr>
@@ -312,17 +324,58 @@ function renderTracks() {
   `;
 }
 
+function hydrateEpisodeTrackRowsInPlace() {
+  const container = getTracklistContainer();
+  const ep = state.selectedEpisode;
+  if (!container || !ep) return;
+
+  if (state.filter.trim() || !container.querySelector('.track-table')) {
+    renderTracks();
+    return;
+  }
+
+  container.querySelectorAll('.track-row').forEach((row) => {
+    const idx = Number(row.dataset.idx);
+    const track = state.tracks[idx];
+    if (!track) return;
+    const effectiveOffset = Math.max(0, track.offsetSeconds + state.syncOffsetSeconds);
+    const isPlaying = state.activeTrackIndex === idx;
+    const isShared = state.sharedTrackIndex === idx && !isPlaying;
+    const key = makeTrackKey(ep.slug, idx);
+    const isFav = state.favoriteKeys.has(key);
+    const label = formatTrackLabel(track);
+
+    row.classList.toggle('playing', isPlaying);
+    row.classList.toggle('shared', isShared);
+
+    const offsetDiv = row.querySelector('.track-offset div');
+    if (offsetDiv) offsetDiv.textContent = formatDuration(effectiveOffset);
+
+    const favBtn = row.querySelector('.fav-btn');
+    if (favBtn) {
+      favBtn.classList.toggle('favorited', isFav);
+      favBtn.setAttribute('aria-pressed', String(isFav));
+      favBtn.setAttribute('aria-label', `${isFav ? 'Remove from favorites' : 'Add to favorites'}: ${label}`);
+      favBtn.title = isFav ? 'Remove favorite' : 'Favorite track';
+      favBtn.innerHTML = isFav ? HEART_FILLED_SVG : HEART_OUTLINE_SVG;
+    }
+  });
+}
+
 function renderSavedTracksTable(items, mode) {
+  const container = getTracklistContainer();
+  if (!container) return;
+
   const filtered = filterTracks(items, state.filter);
   if (!items.length) {
     const emptyMsg = mode === 'favorites'
       ? 'No favorite tracks yet. Click the heart icon on any track to save it.'
       : 'This list is empty. Use the + button on any track to add songs here.';
-    el.tracklistContainer.innerHTML = `<div class="status">${emptyMsg}</div>`;
+    container.innerHTML = `<div class="status">${emptyMsg}</div>`;
     return;
   }
   if (!filtered.length) {
-    el.tracklistContainer.innerHTML = '<div class="status">No matching tracks.</div>';
+    container.innerHTML = '<div class="status">No matching tracks.</div>';
     return;
   }
 
@@ -359,7 +412,7 @@ function renderSavedTracksTable(items, mode) {
     `;
   }).join('');
 
-  el.tracklistContainer.innerHTML = `
+  container.innerHTML = `
     <table class="track-table">
       <thead>
         <tr>
@@ -376,8 +429,10 @@ function renderSavedTracksTable(items, mode) {
 }
 
 function renderCollectionHeader() {
+  const episodeHeader = getEpisodeHeader();
+
   if (state.view === 'favorites') {
-    el.episodeHeader.classList.add('hidden');
+    episodeHeader?.classList.add('hidden');
     el.collectionHeader.classList.remove('hidden');
     el.collectionTitle.textContent = 'Favorites';
     const n = state.favorites.length;
@@ -386,9 +441,23 @@ function renderCollectionHeader() {
     return;
   }
 
+  if (state.view === 'shared-list' && state.sharedList) {
+    const list = state.sharedList;
+    episodeHeader?.classList.add('hidden');
+    el.collectionHeader.classList.remove('hidden');
+    const n = list.items.length;
+    el.collectionTitle.textContent = list.name;
+    el.collectionSubtitle.textContent = `${n} ${n === 1 ? 'track' : 'tracks'} · Shared list`;
+    el.collectionActions.innerHTML = `
+      <button type="button" id="save-shared-list-btn" class="primary-btn">Save to my lists</button>
+      <button type="button" id="share-list-btn" class="secondary-btn">${SHARE_ICON_SVG} Share list</button>
+    `;
+    return;
+  }
+
   if (state.view === 'list' && state.selectedList) {
     const list = state.selectedList;
-    el.episodeHeader.classList.add('hidden');
+    episodeHeader?.classList.add('hidden');
     el.collectionHeader.classList.remove('hidden');
     const n = list.items.length;
     el.collectionSubtitle.textContent = `${n} ${n === 1 ? 'track' : 'tracks'}${list.description ? ` · ${list.description}` : ''}`;
@@ -415,21 +484,22 @@ function renderCollectionHeader() {
   }
 
   el.collectionHeader.classList.add('hidden');
-  if (state.selectedEpisode) {
-    el.episodeHeader.classList.remove('hidden');
-  }
+  episodeHeader?.classList.remove('hidden');
 }
 
 function renderCurrentView() {
-  renderEpisodes();
+  updateActiveEpisodeSidebar();
   renderListsSidebar();
   renderCollectionHeader();
   if (state.view === 'favorites') {
     renderSavedTracksTable(state.favorites, 'favorites');
   } else if (state.view === 'list' && state.selectedList) {
     renderSavedTracksTable(state.selectedList.items, 'list');
+  } else if (state.view === 'shared-list' && state.sharedList) {
+    renderSavedTracksTable(state.sharedList.items, 'shared-list');
   } else {
-    renderTracks();
+    renderSyncOffsetDisplay();
+    hydrateEpisodeTrackRowsInPlace();
   }
 }
 
@@ -437,16 +507,11 @@ function updateActiveTrackFromProgress(positionSeconds) {
   if (state.view !== 'episode' || !state.tracks.length || state.loadedMixcloudKey !== state.selectedEpisode?.mixcloudKey) {
     return;
   }
-  let idx = -1;
-  for (let i = 0; i < state.tracks.length; i++) {
-    const start = Math.max(0, state.tracks[i].offsetSeconds + state.syncOffsetSeconds);
-    if (positionSeconds >= start) idx = i;
-    else break;
-  }
+  const idx = resolveTrackIndexByTime(state.tracks, positionSeconds, state.syncOffsetSeconds) ?? -1;
   if (idx !== state.activeTrackIndex) {
     state.activeTrackIndex = idx;
     state.sharedTrackIndex = -1;
-    document.querySelectorAll('.track-row').forEach((row) => {
+    el.episodeView.querySelectorAll('.track-row').forEach((row) => {
       const rowIdx = Number(row.dataset.idx);
       row.classList.toggle('playing', rowIdx === idx);
       row.classList.remove('shared');
@@ -567,7 +632,7 @@ async function playTrack(trackIdx) {
   state.activeSavedKey = makeTrackKey(ep.slug, trackIdx);
   state.sharedTrackIndex = -1;
   syncUrl(ep, trackIdx);
-  renderTracks();
+  hydrateEpisodeTrackRowsInPlace();
 
   el.playerStatus.textContent = `Playing: ${formatTrackLabel(track)} (jumping to ${formatDuration(targetSeconds)})`;
   try {
@@ -580,7 +645,7 @@ async function playTrack(trackIdx) {
 
 async function playSavedTrack(item) {
   if (!item) return;
-  const ep = state.episodes.find((e) => e.slug === item.episodeSlug);
+  const ep = state.episodesBySlug.get(item.episodeSlug);
   const mixcloudKey = item.mixcloudKey || ep?.mixcloudKey;
   if (!mixcloudKey) {
     el.playerStatus.textContent = 'Episode audio link is unavailable for this track.';
@@ -608,9 +673,9 @@ function showSharedTrackPrompt(trackIdx) {
   const targetSeconds = Math.max(0, track.offsetSeconds + state.syncOffsetSeconds);
   state.sharedTrackIndex = trackIdx;
   state.pendingSeek = createPendingSeek(ep.mixcloudKey, targetSeconds);
-  renderTracks();
+  hydrateEpisodeTrackRowsInPlace();
 
-  const row = el.tracklistContainer.querySelector(`.track-row[data-idx="${trackIdx}"]`);
+  const row = el.episodeView.querySelector(`.track-row[data-idx="${trackIdx}"]`);
   row?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
   el.playerStatus.innerHTML = `
@@ -619,104 +684,116 @@ function showSharedTrackPrompt(trackIdx) {
   `;
 }
 
-async function selectEpisode(ep, options = {}) {
+function readEmbeddedEpisodeData() {
+  const script = el.episodeView?.querySelector('#episode-data');
+  if (!script) return null;
+  try {
+    return JSON.parse(script.textContent || '{}');
+  } catch {
+    return null;
+  }
+}
+
+function hydrateEpisodeFromDom(options = {}) {
   const { deepLink = null, updateUrl = true } = options;
+  const payload = readEmbeddedEpisodeData();
+  if (!payload?.episode) return;
+
+  const ep = payload.episode;
   state.view = 'episode';
   state.selectedList = null;
+  state.sharedList = null;
   state.renamingList = false;
   state.selectedEpisode = ep;
-  state.tracks = [];
+  state.tracks = Array.isArray(payload.tracks) ? payload.tracks : [];
+  state.emptyTrackSeekSeconds = 0;
   state.activeTrackIndex = -1;
   state.sharedTrackIndex = -1;
   if (state.pendingSeek && state.pendingSeek.startedAt === null) {
     state.pendingSeek = null;
   }
+
   setSidebarTab('episodes');
-  renderEpisodes();
+  el.collectionHeader.classList.add('hidden');
+  getEpisodeHeader()?.classList.remove('hidden');
+  updateActiveEpisodeSidebar();
   renderListsSidebar();
+  renderSyncOffsetDisplay();
 
-  if (updateUrl && !deepLink) {
-    syncUrl(ep);
-  }
-
-  if (!state.widget) {
+  if (!state.widget && ep.mixcloudKey) {
     mountWidget(ep.mixcloudKey, false).catch(() => {});
   }
 
-  el.collectionHeader.classList.add('hidden');
-  el.episodeHeader.classList.remove('hidden');
-  el.epArt.src = ep.picture || '';
-  el.epTitle.textContent = ep.name;
-  el.epDesc.textContent = '';
-  el.epMixcloudLink.href = ep.mixcloudUrl;
-
-  if (ep.spinitronUrl) {
-    el.epSpinitronLink.style.display = '';
-    el.epSpinitronLink.href = ep.spinitronUrl;
-  } else {
-    el.epSpinitronLink.style.display = 'none';
-  }
-
-  el.tracklistContainer.innerHTML = '<div class="status">Loading tracklist...</div>';
-
-  try {
-    const query = ep.spinitronId ? `?spinitronId=${encodeURIComponent(ep.spinitronId)}` : '';
-    const res = await fetch(`/api/episodes/${encodeURIComponent(ep.slug)}/tracks${query}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (state.view !== 'episode' || state.selectedEpisode?.mixcloudKey !== ep.mixcloudKey) return;
-
-    el.epDesc.textContent = data.description || '';
-    state.tracks = data.tracks || [];
-    if (!state.tracks.length) {
-      const seekAt = deepLink?.seconds || 0;
-      if (deepLink) {
-        syncUrl(ep);
-        if (seekAt > 0) state.pendingSeek = createPendingSeek(ep.mixcloudKey, seekAt);
-      }
-      el.tracklistContainer.innerHTML = `
-        <div class="status">
-          No tracklist available for ${escapeHtml(ep.date || 'this episode')}.
-          <br><br>
-          <button type="button" id="play-full-ep" class="play-btn" style="width:auto;padding:6px 14px;border-radius:6px;">
-            Play full episode on Mixcloud
-          </button>
-        </div>
-      `;
-      document.getElementById('play-full-ep')?.addEventListener('click', () => {
-        ensureWidgetForEpisode(ep.mixcloudKey, seekAt);
-      });
-      return;
-    }
-
+  if (!state.tracks.length) {
+    const seekAt = deepLink?.seconds || 0;
+    state.emptyTrackSeekSeconds = seekAt;
     if (deepLink) {
-      let targetIdx = null;
-      if (deepLink.trackIndex !== null && deepLink.trackIndex < state.tracks.length) {
-        targetIdx = deepLink.trackIndex;
-      } else if (deepLink.seconds !== null) {
-        targetIdx = resolveTrackIndexByTime(state.tracks, deepLink.seconds, state.syncOffsetSeconds);
-      }
-      if (targetIdx !== null && state.tracks[targetIdx]) {
-        syncUrl(ep, targetIdx);
-        showSharedTrackPrompt(targetIdx);
-        return;
-      }
+      syncUrl(ep);
+      if (seekAt > 0) state.pendingSeek = createPendingSeek(ep.mixcloudKey, seekAt);
+    } else if (updateUrl) {
       syncUrl(ep);
     }
+    return;
+  }
 
-    renderTracks();
-    if (state.lastPositionSeconds > 0) {
-      updateActiveTrackFromProgress(state.lastPositionSeconds);
+  if (deepLink) {
+    let targetIdx = null;
+    if (deepLink.trackIndex !== null && deepLink.trackIndex < state.tracks.length) {
+      targetIdx = deepLink.trackIndex;
+    } else if (deepLink.seconds !== null) {
+      targetIdx = resolveTrackIndexByTime(state.tracks, deepLink.seconds, state.syncOffsetSeconds);
     }
-  } catch (err) {
-    if (state.view !== 'episode' || state.selectedEpisode?.mixcloudKey !== ep.mixcloudKey) return;
-    el.tracklistContainer.innerHTML = `<div class="status">Failed to load tracklist: ${escapeHtml(err.message)}</div>`;
+    if (targetIdx !== null && state.tracks[targetIdx]) {
+      syncUrl(ep, targetIdx);
+      showSharedTrackPrompt(targetIdx);
+      return;
+    }
+    syncUrl(ep);
+  } else if (updateUrl) {
+    syncUrl(ep);
+  }
+
+  hydrateEpisodeTrackRowsInPlace();
+  if (state.lastPositionSeconds > 0) {
+    updateActiveTrackFromProgress(state.lastPositionSeconds);
   }
 }
 
-async function openFavoritesView() {
+function loadEpisodeViaHtmx(slug, navOptions = { deepLink: null, updateUrl: true }) {
+  state.pendingNavigation = navOptions;
+  const url = `./partials/episodes/${encodeURIComponent(slug)}.html`;
+  if (window.htmx?.ajax) {
+    return window.htmx.ajax('GET', url, { target: '#episode-view', swap: 'innerHTML' });
+  }
+  return fetch(url)
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.text();
+    })
+    .then((html) => {
+      el.episodeView.innerHTML = html;
+      const pending = state.pendingNavigation || { deepLink: null, updateUrl: true };
+      state.pendingNavigation = null;
+      hydrateEpisodeFromDom(pending);
+    });
+}
+
+function loadFavorites() {
+  state.favorites = localStore.listFavorites();
+  state.favoriteKeys = new Set(state.favorites.map((f) => makeTrackKey(f.episodeSlug, f.trackIndex)));
+  updateCounts();
+}
+
+function loadLists() {
+  state.lists = localStore.getLists();
+  updateCounts();
+  renderListsSidebar();
+}
+
+function openFavoritesView() {
   state.view = 'favorites';
   state.selectedList = null;
+  state.sharedList = null;
   state.renamingList = false;
   document.title = 'Favorites · My Tiny Morning Show';
   setSidebarTab('favorites');
@@ -724,139 +801,105 @@ async function openFavoritesView() {
   renderCurrentView();
 }
 
-async function openList(listId, options = {}) {
+function openLocalList(listId, options = {}) {
   const { updateUrl = true } = options;
-  try {
-    const res = await fetch(`/api/lists/${encodeURIComponent(listId)}`);
-    if (!res.ok) return false;
-    const { list } = await res.json();
-    state.view = 'list';
-    state.selectedList = list;
-    state.renamingList = false;
-    state.listMembershipCache.set(list.id, new Set(list.items.map((it) => makeTrackKey(it.episodeSlug, it.trackIndex))));
-    setSidebarTab('lists');
-    if (updateUrl) syncListUrl(list);
-    setDrawerOpen(false);
-    renderCurrentView();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function loadFavorites() {
-  const res = await fetch('/api/favorites');
-  if (!res.ok) return;
-  const data = await res.json();
-  state.favorites = data.favorites || [];
-  state.favoriteKeys = new Set(state.favorites.map((f) => makeTrackKey(f.episodeSlug, f.trackIndex)));
-  updateCounts();
-}
-
-async function loadLists() {
-  const res = await fetch('/api/lists');
-  if (!res.ok) return;
-  const data = await res.json();
-  state.lists = data.lists || [];
-  updateCounts();
-  renderListsSidebar();
-}
-
-async function toggleFavorite(item) {
-  if (!item) return;
-  const key = makeTrackKey(item.episodeSlug, item.trackIndex);
-  const wasFav = state.favoriteKeys.has(key);
-
-  if (wasFav) {
-    const res = await fetch(
-      `/api/favorites/${encodeURIComponent(item.episodeSlug)}/${encodeURIComponent(item.trackIndex)}`,
-      { method: 'DELETE' },
-    );
-    if (!res.ok) return;
-    state.favoriteKeys.delete(key);
-    state.favorites = state.favorites.filter((f) => makeTrackKey(f.episodeSlug, f.trackIndex) !== key);
-  } else {
-    const res = await fetch('/api/favorites', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(item),
-    });
-    if (!res.ok) return;
-    const { favorite } = await res.json();
-    state.favoriteKeys.add(key);
-    state.favorites = [
-      favorite,
-      ...state.favorites.filter((f) => makeTrackKey(f.episodeSlug, f.trackIndex) !== key),
-    ];
-  }
-  renderCurrentView();
-}
-
-async function createList(name) {
-  const trimmed = name.trim();
-  if (!trimmed) return null;
-  const res = await fetch('/api/lists', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: trimmed }),
-  });
-  if (!res.ok) return null;
-  const { list } = await res.json();
-  state.listMembershipCache.set(list.id, new Set());
-  await loadLists();
-  return list;
-}
-
-async function addTrackToList(listId, item) {
-  const res = await fetch(`/api/lists/${encodeURIComponent(listId)}/items`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(item),
-  });
-  if (!res.ok) return null;
-  const { list } = await res.json();
-  state.listMembershipCache.set(list.id, new Set(list.items.map((it) => makeTrackKey(it.episodeSlug, it.trackIndex))));
-  if (state.selectedList?.id === list.id) {
-    state.selectedList = list;
-  }
-  await loadLists();
-  renderCurrentView();
-  return list;
-}
-
-async function removeTrackFromList(listId, episodeSlug, trackIndex) {
-  const res = await fetch(
-    `/api/lists/${encodeURIComponent(listId)}/items/${encodeURIComponent(episodeSlug)}/${encodeURIComponent(trackIndex)}`,
-    { method: 'DELETE' },
-  );
-  if (!res.ok) return false;
-  const key = makeTrackKey(episodeSlug, trackIndex);
-  state.listMembershipCache.get(listId)?.delete(key);
-  if (state.selectedList?.id === listId) {
-    state.selectedList = {
-      ...state.selectedList,
-      items: state.selectedList.items.filter((it) => makeTrackKey(it.episodeSlug, it.trackIndex) !== key),
-    };
-    state.selectedList.itemCount = state.selectedList.items.length;
-  }
-  await loadLists();
+  const list = localStore.getList(listId);
+  if (!list) return false;
+  state.view = 'list';
+  state.selectedList = list;
+  state.sharedList = null;
+  state.renamingList = false;
+  setSidebarTab('lists');
+  if (updateUrl) syncListUrl(list);
+  setDrawerOpen(false);
   renderCurrentView();
   return true;
 }
 
-async function hydrateModalMembership() {
+async function openSharedListFromToken(token) {
+  const decoded = decodeSharedList(token);
+  if (!decoded) return false;
+
+  const uniqueSlugs = [...new Set(decoded.refs.map((r) => r.episodeSlug))];
+  const tracklistsBySlug = new Map();
+
   await Promise.all(
-    state.lists.map(async (l) => {
-      if (state.listMembershipCache.has(l.id)) return;
-      const res = await fetch(`/api/lists/${encodeURIComponent(l.id)}`);
-      if (!res.ok) return;
-      const { list } = await res.json();
-      state.listMembershipCache.set(
-        list.id,
-        new Set(list.items.map((it) => makeTrackKey(it.episodeSlug, it.trackIndex))),
-      );
+    uniqueSlugs.map(async (slug) => {
+      try {
+        const res = await fetch(`./data/tracks/${encodeURIComponent(slug)}.json`);
+        if (!res.ok) return;
+        tracklistsBySlug.set(slug, await res.json());
+      } catch {
+        // skip unavailable episode
+      }
     }),
   );
+
+  const items = [];
+  for (const ref of decoded.refs) {
+    const ep = state.episodesBySlug.get(ref.episodeSlug);
+    const tracklist = tracklistsBySlug.get(ref.episodeSlug);
+    const track = tracklist?.tracks?.[ref.trackIndex];
+    if (!ep || !track) continue;
+    items.push(buildSavedTrackPayload(ep, track, ref.trackIndex));
+  }
+
+  state.view = 'shared-list';
+  state.selectedList = null;
+  state.sharedList = { name: decoded.name, items };
+  state.renamingList = false;
+  document.title = `${decoded.name} · My Tiny Morning Show`;
+  setSidebarTab('lists');
+  setDrawerOpen(false);
+  renderCurrentView();
+  return true;
+}
+
+function toggleFavorite(item) {
+  if (!item) return;
+  const key = makeTrackKey(item.episodeSlug, item.trackIndex);
+  if (state.favoriteKeys.has(key)) {
+    localStore.removeFavorite(item.episodeSlug, item.trackIndex);
+  } else {
+    localStore.addFavorite(item);
+  }
+  loadFavorites();
+  renderCurrentView();
+}
+
+function createList(name, items = []) {
+  const list = localStore.createList({ name, items });
+  if (!list) return null;
+  loadLists();
+  return list;
+}
+
+function addTrackToList(listId, item) {
+  const list = localStore.addListItem(listId, item);
+  if (!list) return null;
+  if (state.selectedList?.id === list.id) {
+    state.selectedList = list;
+  }
+  loadLists();
+  renderCurrentView();
+  return list;
+}
+
+function removeTrackFromList(listId, episodeSlug, trackIndex) {
+  const removed = localStore.removeListItem(listId, episodeSlug, trackIndex);
+  if (!removed) return false;
+  if (state.selectedList?.id === listId) {
+    state.selectedList = localStore.getList(listId);
+  }
+  loadLists();
+  renderCurrentView();
+  return true;
+}
+
+function isTrackInLocalList(listId, trackKey) {
+  const list = localStore.getList(listId);
+  if (!list) return false;
+  return list.items.some((it) => makeTrackKey(it.episodeSlug, it.trackIndex) === trackKey);
 }
 
 function renderListModalOptions() {
@@ -867,7 +910,7 @@ function renderListModalOptions() {
     return;
   }
   el.listModalOptions.innerHTML = state.lists.map((l) => {
-    const inList = state.listMembershipCache.get(l.id)?.has(key) || false;
+    const inList = isTrackInLocalList(l.id, key);
     return `
       <button type="button" class="modal-list-row ${inList ? 'in-list' : ''}" data-modal-list-id="${escapeHtml(l.id)}">
         <span>${escapeHtml(l.name)}</span>
@@ -877,13 +920,11 @@ function renderListModalOptions() {
   }).join('');
 }
 
-async function openListModal(item) {
+function openListModal(item) {
   state.modalTrack = item;
   el.listModalTrack.textContent = formatTrackLabel(item);
   el.modalNewListName.value = '';
   el.listModal.classList.remove('hidden');
-  el.listModalOptions.innerHTML = '<div class="status" style="padding:12px;">Loading lists...</div>';
-  await hydrateModalMembership();
   renderListModalOptions();
 }
 
@@ -911,7 +952,7 @@ async function copyToClipboard(text) {
 
 async function shareTrack(trackPayload, btn) {
   if (!trackPayload) return;
-  const url = buildTrackUrl(window.location.origin, trackPayload.episodeSlug, trackPayload.trackIndex);
+  const url = buildTrackUrl(window.location.href, trackPayload.episodeSlug, trackPayload.trackIndex);
   const label = formatTrackLabel(trackPayload);
   const isTouchDevice = window.matchMedia?.('(pointer: coarse)').matches;
 
@@ -949,7 +990,7 @@ async function shareTrack(trackPayload, btn) {
 
 async function shareList(list, btn) {
   if (!list) return;
-  const url = buildListUrl(window.location.origin, list.id);
+  const url = buildSharedListUrl(window.location.href, list);
   const isTouchDevice = window.matchMedia?.('(pointer: coarse)').matches;
 
   if (isTouchDevice && typeof navigator.share === 'function') {
@@ -982,6 +1023,31 @@ async function shareList(list, btn) {
   }
 }
 
+function getSavedTrackFromRow(row) {
+  if (state.view === 'favorites') {
+    return state.favorites[Number(row.dataset.savedIdx)] || null;
+  }
+  if (state.view === 'list' && state.selectedList) {
+    return state.selectedList.items[Number(row.dataset.savedIdx)] || null;
+  }
+  if (state.view === 'shared-list' && state.sharedList) {
+    return state.sharedList.items[Number(row.dataset.savedIdx)] || null;
+  }
+  const idx = Number(row.dataset.idx);
+  const track = state.tracks[idx];
+  const ep = state.selectedEpisode;
+  if (!track || !ep) return null;
+  return buildSavedTrackPayload(ep, track, idx);
+}
+
+// HTMX lifecycle hook: hydrate episode state whenever #episode-view is swapped
+document.body.addEventListener('htmx:afterSwap', (e) => {
+  if (e.detail?.target?.id !== 'episode-view') return;
+  const nav = state.pendingNavigation || { deepLink: null, updateUrl: true };
+  state.pendingNavigation = null;
+  hydrateEpisodeFromDom(nav);
+});
+
 el.episodesToggle.addEventListener('click', () => {
   setDrawerOpen(!el.sidebar.classList.contains('open'));
 });
@@ -1008,10 +1074,7 @@ el.sidebarTabs.forEach((btn) => {
     }
     setSidebarTab(tab);
     if (tab === 'episodes' && state.view !== 'episode' && state.selectedEpisode) {
-      state.view = 'episode';
-      state.selectedList = null;
-      syncUrl(state.selectedEpisode);
-      renderCurrentView();
+      loadEpisodeViaHtmx(state.selectedEpisode.slug, { deepLink: null, updateUrl: true });
     }
   });
 });
@@ -1019,35 +1082,40 @@ el.sidebarTabs.forEach((btn) => {
 el.episodeList.addEventListener('click', (e) => {
   const btn = e.target.closest('.episode-item');
   if (!btn) return;
-  const ep = state.episodes[Number(btn.dataset.idx)];
-  if (ep) {
-    setDrawerOpen(false);
-    selectEpisode(ep);
-  }
+  setDrawerOpen(false);
+  state.pendingNavigation = { deepLink: null, updateUrl: true };
 });
 
 el.listsList.addEventListener('click', (e) => {
   const btn = e.target.closest('.list-item');
   if (!btn) return;
-  openList(btn.dataset.listId);
+  openLocalList(btn.dataset.listId);
 });
 
-el.createListForm.addEventListener('submit', async (e) => {
+el.createListForm.addEventListener('submit', (e) => {
   e.preventDefault();
-  const list = await createList(el.newListName.value);
+  const list = createList(el.newListName.value);
   if (list) {
     el.newListName.value = '';
-    await openList(list.id);
+    openLocalList(list.id);
   }
 });
 
-el.collectionHeader.addEventListener('click', async (e) => {
-  if (!state.selectedList) return;
+el.collectionHeader.addEventListener('click', (e) => {
   const shareBtn = e.target.closest('#share-list-btn');
   if (shareBtn) {
-    shareList(state.selectedList, shareBtn);
+    const targetList = state.view === 'shared-list' ? state.sharedList : state.selectedList;
+    if (targetList) shareList(targetList, shareBtn);
     return;
   }
+
+  if (e.target.closest('#save-shared-list-btn') && state.sharedList) {
+    const saved = createList(state.sharedList.name, state.sharedList.items);
+    if (saved) openLocalList(saved.id, { updateUrl: true });
+    return;
+  }
+
+  if (!state.selectedList) return;
   if (e.target.closest('#rename-list-btn')) {
     state.renamingList = true;
     renderCollectionHeader();
@@ -1060,39 +1128,31 @@ el.collectionHeader.addEventListener('click', async (e) => {
   }
   if (e.target.closest('#delete-list-btn')) {
     const listId = state.selectedList.id;
-    const res = await fetch(`/api/lists/${encodeURIComponent(listId)}`, { method: 'DELETE' });
-    if (res.ok) {
-      state.listMembershipCache.delete(listId);
+    if (localStore.deleteList(listId)) {
       state.selectedList = null;
-      await loadLists();
+      loadLists();
       if (state.episodes.length) {
-        selectEpisode(state.episodes[0], { updateUrl: true });
+        loadEpisodeViaHtmx(state.episodes[0].slug, { deepLink: null, updateUrl: true });
       } else {
-        state.view = 'favorites';
-        renderCurrentView();
+        openFavoritesView();
       }
     }
   }
 });
 
-el.collectionHeader.addEventListener('submit', async (e) => {
+el.collectionHeader.addEventListener('submit', (e) => {
   const form = e.target.closest('#rename-list-form');
   if (!form || !state.selectedList) return;
   e.preventDefault();
   const input = document.getElementById('rename-list-input');
   const nextName = input?.value.trim();
   if (!nextName) return;
-  const res = await fetch(`/api/lists/${encodeURIComponent(state.selectedList.id)}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: nextName }),
-  });
-  if (res.ok) {
-    const { list } = await res.json();
-    state.selectedList = list;
+  const updated = localStore.updateList(state.selectedList.id, { name: nextName });
+  if (updated) {
+    state.selectedList = updated;
     state.renamingList = false;
-    syncListUrl(list);
-    await loadLists();
+    syncListUrl(updated);
+    loadLists();
     renderCurrentView();
   }
 });
@@ -1102,27 +1162,26 @@ el.listModal.addEventListener('click', (e) => {
   if (e.target === el.listModal) closeListModal();
 });
 
-el.listModalOptions.addEventListener('click', async (e) => {
+el.listModalOptions.addEventListener('click', (e) => {
   const btn = e.target.closest('.modal-list-row');
   if (!btn || !state.modalTrack) return;
   const listId = btn.dataset.modalListId;
   const key = makeTrackKey(state.modalTrack.episodeSlug, state.modalTrack.trackIndex);
-  const inList = state.listMembershipCache.get(listId)?.has(key) || false;
-  if (inList) {
-    await removeTrackFromList(listId, state.modalTrack.episodeSlug, state.modalTrack.trackIndex);
+  if (isTrackInLocalList(listId, key)) {
+    removeTrackFromList(listId, state.modalTrack.episodeSlug, state.modalTrack.trackIndex);
   } else {
-    await addTrackToList(listId, state.modalTrack);
+    addTrackToList(listId, state.modalTrack);
   }
   renderListModalOptions();
 });
 
-el.modalCreateListForm.addEventListener('submit', async (e) => {
+el.modalCreateListForm.addEventListener('submit', (e) => {
   e.preventDefault();
   if (!state.modalTrack) return;
-  const list = await createList(el.modalNewListName.value);
+  const list = createList(el.modalNewListName.value);
   if (!list) return;
   el.modalNewListName.value = '';
-  await addTrackToList(list.id, state.modalTrack);
+  addTrackToList(list.id, state.modalTrack);
   renderListModalOptions();
 });
 
@@ -1132,21 +1191,24 @@ el.playerStatus.addEventListener('click', (e) => {
   playTrack(Number(btn.dataset.playIdx));
 });
 
-function getSavedTrackFromRow(row) {
-  if (state.view === 'favorites') {
-    return state.favorites[Number(row.dataset.savedIdx)] || null;
+el.episodeView.addEventListener('click', (e) => {
+  const nudgeBtn = e.target.closest('.sync-control button');
+  if (nudgeBtn) {
+    state.syncOffsetSeconds += Number(nudgeBtn.dataset.nudge);
+    renderSyncOffsetDisplay();
+    if (state.sharedTrackIndex >= 0 && state.tracks[state.sharedTrackIndex]) {
+      showSharedTrackPrompt(state.sharedTrackIndex);
+      return;
+    }
+    hydrateEpisodeTrackRowsInPlace();
+    return;
   }
-  if (state.view === 'list' && state.selectedList) {
-    return state.selectedList.items[Number(row.dataset.savedIdx)] || null;
-  }
-  const idx = Number(row.dataset.idx);
-  const track = state.tracks[idx];
-  const ep = state.selectedEpisode;
-  if (!track || !ep) return null;
-  return buildSavedTrackPayload(ep, track, idx);
-}
 
-el.tracklistContainer.addEventListener('click', (e) => {
+  if (e.target.closest('#play-full-ep') && state.selectedEpisode) {
+    ensureWidgetForEpisode(state.selectedEpisode.mixcloudKey, state.emptyTrackSeekSeconds);
+    return;
+  }
+
   const row = e.target.closest('.track-row');
   if (!row) return;
 
@@ -1185,69 +1247,67 @@ el.tracklistContainer.addEventListener('click', (e) => {
 
 el.trackSearch.addEventListener('input', (e) => {
   state.filter = e.target.value;
-  renderCurrentView();
-});
-
-document.querySelectorAll('.sync-control button').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    state.syncOffsetSeconds += Number(btn.dataset.nudge);
-    const sign = state.syncOffsetSeconds > 0 ? '+' : '';
-    el.syncValue.textContent = `${sign}${state.syncOffsetSeconds}s`;
-    if (state.sharedTrackIndex >= 0 && state.tracks[state.sharedTrackIndex]) {
-      showSharedTrackPrompt(state.sharedTrackIndex);
-      return;
-    }
+  if (state.view === 'episode') {
     renderTracks();
-  });
+  } else {
+    renderCurrentView();
+  }
 });
 
 async function init() {
   const deepLink = parseDeepLink(window.location.search);
+  loadFavorites();
+  loadLists();
+
   try {
-    const [epRes] = await Promise.all([
-      fetch('/api/episodes'),
-      loadFavorites().catch(() => {}),
-      loadLists().catch(() => {}),
-    ]);
-    if (!epRes.ok) throw new Error(`HTTP ${epRes.status}`);
-    const data = await epRes.json();
-    state.episodes = data.episodes || [];
-    renderEpisodes();
-
-    if (deepLink.list) {
-      const opened = await openList(deepLink.list, { updateUrl: true });
-      if (opened) return;
-      el.playerStatus.textContent = 'Shared list not found; showing latest episode.';
-      if (state.episodes.length) {
-        selectEpisode(state.episodes[0], { updateUrl: false });
-      }
-      return;
+    const res = await fetch('./data/episodes.json');
+    if (res.ok) {
+      const data = await res.json();
+      state.episodes = data.episodes || [];
+      state.episodesBySlug = new Map(state.episodes.map((ep) => [ep.slug, ep]));
+      updateCounts();
     }
-
-    if (!state.episodes.length) return;
-
-    const matched = deepLink.ep
-      ? state.episodes.find((ep) => ep.slug === deepLink.ep)
-      : null;
-
-    if (deepLink.ep && !matched) {
-      el.playerStatus.textContent = 'Shared episode not found; showing latest episode.';
-      selectEpisode(state.episodes[0], { updateUrl: false });
-      return;
-    }
-
-    if (matched) {
-      const matchedIdx = state.episodes.indexOf(matched);
-      selectEpisode(matched, { deepLink, updateUrl: true });
-      const epBtn = el.episodeList.querySelector(`.episode-item[data-idx="${matchedIdx}"]`);
-      epBtn?.scrollIntoView({ block: 'nearest' });
-      return;
-    }
-
-    selectEpisode(state.episodes[0], { updateUrl: false });
-  } catch (err) {
-    el.episodeList.innerHTML = `<div class="status">Failed to load episodes: ${escapeHtml(err.message)}</div>`;
+  } catch {
+    // fallback to pre-rendered DOM if episodes.json fails
   }
+
+  if (deepLink.shared) {
+    const opened = await openSharedListFromToken(deepLink.shared);
+    if (opened) return;
+    el.playerStatus.textContent = 'Shared list not found; showing latest episode.';
+    hydrateEpisodeFromDom({ updateUrl: false });
+    return;
+  }
+
+  if (deepLink.list) {
+    const opened = openLocalList(deepLink.list, { updateUrl: true });
+    if (opened) return;
+    el.playerStatus.textContent = 'Shared list not found; showing latest episode.';
+    hydrateEpisodeFromDom({ updateUrl: false });
+    return;
+  }
+
+  if (deepLink.ep) {
+    const matched = state.episodesBySlug.get(deepLink.ep) || null;
+    if (!matched) {
+      el.playerStatus.textContent = 'Shared episode not found; showing latest episode.';
+      hydrateEpisodeFromDom({ updateUrl: false });
+      return;
+    }
+
+    const embedded = readEmbeddedEpisodeData();
+    if (embedded?.episode?.slug === matched.slug) {
+      hydrateEpisodeFromDom({ deepLink, updateUrl: true });
+    } else {
+      await loadEpisodeViaHtmx(matched.slug, { deepLink, updateUrl: true });
+    }
+
+    const epBtn = el.episodeList.querySelector(`.episode-item[data-slug="${CSS.escape(matched.slug)}"]`);
+    epBtn?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+
+  hydrateEpisodeFromDom({ updateUrl: false });
 }
 
 initTheme();
