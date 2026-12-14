@@ -27,7 +27,7 @@ async function main() {
     process.exit(1);
   }
 
-  const store = createStore();
+  const store = createStore({ readOnly: true });
   try {
     const summary = await buildStaticSite(store, { outDir: opts.outDir });
     console.log(JSON.stringify(summary, null, 2));

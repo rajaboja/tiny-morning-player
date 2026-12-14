@@ -338,4 +338,44 @@ describe('SQLite / libSQL store', () => {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('supports readOnly mode without running write schema DDL', async () => {
+    let writeBatches = 0;
+    const mockClient = {
+      async batch(stmts, mode) {
+        if (mode === 'write') {
+          writeBatches++;
+          throw new Error('BLOCKED: SQL write operations are forbidden');
+        }
+        return [];
+      },
+      async execute(sql) {
+        if (String(sql).includes('FROM episodes')) {
+          return {
+            rows: [{
+              slug: 'ep-ro',
+              mixcloud_key: '/bob-boilen/ep-ro/',
+              mixcloud_url: 'https://www.mixcloud.com/bob-boilen/ep-ro/',
+              name: 'Read Only Show',
+              date: '2026-01-10',
+              audio_length: 3600,
+              picture: null,
+              created_time: null,
+              spinitron_id: null,
+              spinitron_url: null,
+            }],
+          };
+        }
+        return { rows: [] };
+      },
+      close() {},
+    };
+
+    const reader = createStore({ readOnly: true, client: mockClient });
+    const episodes = await reader.getEpisodes();
+    assert.equal(writeBatches, 0);
+    assert.equal(episodes.length, 1);
+    assert.equal(episodes[0].slug, 'ep-ro');
+    await reader.close();
+  });
 });
