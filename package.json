@@ -3,9 +3,7 @@
   "version": "1.0.0",
   "description": "My Tiny Morning Show (Bob Boilen) — Spinitron tracklist & Mixcloud timestamp player",
   "type": "module",
-  "main": "server.js",
   "scripts": {
-    "start": "node server.js",
     "sync": "node scripts/sync.js",
     "build:site": "node --env-file-if-exists=.env scripts/build-site.js",
     "test": "node --test test/*.test.js",
