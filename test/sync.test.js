@@ -32,6 +32,15 @@ describe('sync CLI arg parsing and tracklist decision helper', () => {
       recentDays: 30,
     });
     assert.deepEqual(
+      parseSyncArgs(['--full']),
+      {
+        full: true,
+        requireRemote: false,
+        maxPages: 10,
+        recentDays: 30,
+      },
+    );
+    assert.deepEqual(
       parseSyncArgs(['--full', '--require-remote', '--max-pages=5', '--recent-days', '14']),
       {
         full: true,
@@ -223,7 +232,7 @@ describe('syncDatabase incremental behavior', () => {
       },
     });
 
-    assert.equal(spOpts.stopBeforeDate, '2026-01-28');
+    assert.equal(spOpts.stopBeforeDate, '2026-01-25');
     assert.equal(summary.newEpisodes, 1);
     assert.equal(summary.updatedEpisodes, 1);
     assert.equal(summary.tracksFetched, 2);
@@ -297,5 +306,58 @@ describe('syncDatabase incremental behavior', () => {
 
     const refreshed = await store.getEpisodeTracks('ep-2');
     assert.equal(refreshed.tracks[0].song, 'S2 Updated');
+  });
+
+  it('matches Mixcloud episodes uploaded 1-3 days after broadcast to Wednesday Spinitron playlists', async () => {
+    const thursdayUpload = makeEpisode({
+      slug: 'my-favorite-songs-of-2026',
+      name: 'My Favorite Songs of 2026 - My Tiny Morning Show - Host Bob Boilen',
+      date: '2026-02-05',
+      createdTime: '2026-02-05T01:17:10Z',
+      spinitronId: null,
+      spinitronUrl: null,
+    });
+    await store.saveEpisodes([thursdayUpload], NOW - 86400_000);
+    await store.saveEpisodeTracks('my-favorite-songs-of-2026', {
+      source: 'mixcloud',
+      spinitronId: null,
+      spinitronUrl: null,
+      description: '',
+      tracks: [{ artist: 'Joy Oladokun', song: 'Raised By The Radio', album: '', time: '', offsetSeconds: 0, artwork: null }],
+    }, NOW - 86400_000);
+
+    let spOpts = null;
+    const summary = await syncDatabase(store, {
+      now: NOW,
+      delayMs: 0,
+      logger: { log() {}, warn() {} },
+      deps: {
+        fetchMixcloudEpisodes: async () => [thursdayUpload],
+        fetchSpinitronEpisodes: async (opts) => {
+          spOpts = opts;
+          return [
+            { spinitronId: '23502027', spinitronUrl: 'https://spinitron.com/WOWD/pl/23502027/My-Tiny-Morning-Show', date: '2026-02-04' },
+          ];
+        },
+        fetchEpisodeTracks: async (slug, spinitronId) => ({
+          source: 'mixcloud+spinitron',
+          slug,
+          spinitronId,
+          spinitronUrl: `https://spinitron.com/WOWD/pl/${spinitronId}/My-Tiny-Morning-Show`,
+          description: 'Enriched',
+          tracks: [{ artist: 'Joy Oladokun', song: 'Raised By The Radio', album: 'Proof of Life', time: '8:00 AM', offsetSeconds: 0, artwork: null }],
+        }),
+      },
+    });
+
+    assert.equal(spOpts.stopBeforeDate, '2026-02-02');
+    assert.equal(summary.updatedEpisodes, 1);
+    assert.equal(summary.tracksFetched, 1);
+
+    const episodes = await store.getEpisodes();
+    assert.equal(episodes[0].spinitronId, '23502027');
+    const tracks = await store.getEpisodeTracks('my-favorite-songs-of-2026');
+    assert.equal(tracks.source, 'mixcloud+spinitron');
+    assert.equal(tracks.tracks[0].album, 'Proof of Life');
   });
 });

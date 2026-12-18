@@ -4,6 +4,8 @@ import {
   clearCache,
   decodeHtml,
   parseDateFromText,
+  isoDateInTimeZone,
+  matchSpinitronEpisode,
   normalizeMatchKey,
   fetchMixcloudEpisodes,
   fetchSpinitronEpisodes,
@@ -37,12 +39,36 @@ describe('sources parsing helpers', () => {
     assert.equal(decodeHtml(null), '');
   });
 
-  it('parses dates from titles, slugs, and ISO strings', () => {
+  it('parses dates from titles, slugs, compact YYYYMMDD, and ISO strings', () => {
     assert.equal(parseDateFromText('My Tiny Morning Show - January 3rd, 2026'), '2026-01-03');
     assert.equal(parseDateFromText('my-tiny-morning-show-sept-14-2025'), '2025-09-14');
     assert.equal(parseDateFromText('Episode 2026-02-28 Special'), '2026-02-28');
+    assert.equal(parseDateFromText('20260826 - My Tiny Morning Show - Host Bob Boilen'), '2026-08-26');
+    assert.equal(parseDateFromText('20260107 - My Tiny Morning Show'), '2026-01-07');
+    assert.equal(parseDateFromText('Occtober 7 2026 - My Tiny Morning Show'), '2026-10-07');
+    assert.equal(parseDateFromText('Invalid 20261345 code'), null);
     assert.equal(parseDateFromText('No date here'), null);
     assert.equal(parseDateFromText(''), null);
+  });
+
+  it('converts UTC upload timestamps to Eastern local dates and matches Spinitron within ±3 days', () => {
+    assert.equal(isoDateInTimeZone('2026-12-17T01:17:10Z'), '2026-12-16');
+    assert.equal(isoDateInTimeZone('2026-07-16T00:35:47Z'), '2026-07-15');
+    assert.equal(isoDateInTimeZone('2026-12-16T15:00:00Z'), '2026-12-16');
+    assert.equal(isoDateInTimeZone('invalid'), null);
+
+    const spByDate = new Map([
+      ['2026-12-16', { spinitronId: '23502027', date: '2026-12-16' }],
+      ['2026-06-24', { spinitronId: '22000001', date: '2026-06-24' }],
+    ]);
+    assert.equal(matchSpinitronEpisode('2026-12-16', spByDate)?.spinitronId, '23502027');
+    assert.equal(matchSpinitronEpisode('2026-12-17', spByDate)?.spinitronId, '23502027');
+    assert.equal(matchSpinitronEpisode('2026-06-27', spByDate)?.spinitronId, '22000001');
+    assert.equal(matchSpinitronEpisode('2026-06-28', spByDate), null);
+
+    // Does not steal a Spinitron playlist already assigned to another episode
+    const usedIds = new Set(['23502027']);
+    assert.equal(matchSpinitronEpisode('2026-12-17', spByDate, { usedIds }), null);
   });
 
   it('normalizes song match keys', () => {
