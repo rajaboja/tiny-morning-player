@@ -191,12 +191,16 @@ describe('sources data fetching and merging', () => {
       artist: 'Artist One',
       song: 'Song One',
       album: 'Album One',
+      time: '11:35 PM',
+      offsetSeconds: 0,
       artwork: 'https://art/one.jpg',
     });
     assert.deepEqual(result.tracks[1], {
       artist: 'Artist Two',
       song: 'After Midnight',
       album: 'Album Two',
+      time: '12:15 AM',
+      offsetSeconds: 2400,
       artwork: null,
     });
 
@@ -277,6 +281,84 @@ describe('sources data fetching and merging', () => {
     assert.equal(merged.tracks[1].album, 'Second Album');
     assert.equal(merged.tracks[1].artwork, 'https://art/b.jpg');
     assert.equal(merged.tracks[1].time, '');
+  });
+
+  it('falls back to Spinitron timestamps when Mixcloud offsets are all zero or tracklist is empty, clamping to audioLength', async () => {
+    // Case 1: Mixcloud has tracks, all startSeconds === 0
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('graphql')) {
+        return jsonResponse({
+          data: {
+            cloudcastLookup: {
+              name: 'Show',
+              description: 'Zero-ts show',
+              audioLength: 600,
+              sections: [
+                { __typename: 'TrackSection', startSeconds: 0, artistName: 'Yana', songName: 'All Alone' },
+                { __typename: 'TrackSection', startSeconds: 0, artistName: 'Gorillaz', songName: 'The Mountain' },
+                { __typename: 'TrackSection', startSeconds: 0, artistName: 'Closer', songName: 'Late Encore' },
+              ],
+            },
+          },
+        });
+      }
+      return htmlResponse(`
+        <div>8:00 AM – 10:00 AM</div>
+        <table>
+          <tr class="spin-item" data-spin="{&quot;a&quot;:&quot;Yana&quot;,&quot;s&quot;:&quot;All Alone&quot;,&quot;r&quot;:&quot;Live LP&quot;}">
+            <td class="spin-time"><a href="?sp=1">8:01\u202fAM</a></td>
+          </tr>
+          <tr class="spin-item" data-spin="{&quot;a&quot;:&quot;Gorillaz&quot;,&quot;s&quot;:&quot;The Mountain (feat. Dennis Hopper)&quot;,&quot;r&quot;:&quot;Mountain LP&quot;}">
+            <td class="spin-time"><a href="?sp=2">8:05\u202fAM</a></td>
+          </tr>
+          <tr class="spin-item" data-spin="{&quot;a&quot;:&quot;Closer&quot;,&quot;s&quot;:&quot;Late Encore&quot;,&quot;r&quot;:&quot;Final LP&quot;}">
+            <td class="spin-time"><a href="?sp=3">8:15\u202fAM</a></td>
+          </tr>
+        </table>
+      `);
+    };
+
+    const recovered = await fetchEpisodeTracks('ep-all-zero', '44444');
+    assert.equal(recovered.source, 'mixcloud+spinitron');
+    assert.equal(recovered.tracks.length, 3);
+    assert.equal(recovered.tracks[0].offsetSeconds, 60);
+    assert.equal(recovered.tracks[1].offsetSeconds, 300);
+    assert.equal(recovered.tracks[1].album, 'Mountain LP');
+    assert.equal(recovered.tracks[2].offsetSeconds, 600); // clamped from 900s to audioLength 600s
+
+    // Case 2: Mixcloud has 0 tracks -> fall back to Spinitron tracks clamped to audioLength
+    clearCache();
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('graphql')) {
+        return jsonResponse({
+          data: {
+            cloudcastLookup: {
+              name: 'Empty MC Show',
+              description: '',
+              audioLength: 6432,
+              sections: [],
+            },
+          },
+        });
+      }
+      return htmlResponse(`
+        <div>8:00 AM – 10:00 AM</div>
+        <table>
+          <tr class="spin-item" data-spin="{&quot;a&quot;:&quot;Opener&quot;,&quot;s&quot;:&quot;First&quot;,&quot;r&quot;:&quot;LP1&quot;}">
+            <td class="spin-time">8:00 AM</td>
+          </tr>
+          <tr class="spin-item" data-spin="{&quot;a&quot;:&quot;Stones&quot;,&quot;s&quot;:&quot;In The Stars&quot;,&quot;r&quot;:&quot;LP2&quot;}">
+            <td class="spin-time">9:53 AM</td>
+          </tr>
+        </table>
+      `);
+    };
+
+    const spFallback = await fetchEpisodeTracks('ep-empty-mc', '55555');
+    assert.equal(spFallback.source, 'spinitron');
+    assert.equal(spFallback.tracks.length, 2);
+    assert.equal(spFallback.tracks[0].offsetSeconds, 0);
+    assert.equal(spFallback.tracks[1].offsetSeconds, 6432); // clamped from 6780s to audioLength 6432s
   });
 
   it('uses Mixcloud when Spinitron fails, and throws without falling back to Spinitron when Mixcloud fails', async () => {
