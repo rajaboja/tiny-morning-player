@@ -192,7 +192,7 @@ describe('frontend pure helpers (public/lib.js)', () => {
     assert.equal(decodeSharedList('a'.repeat(9000)), null);
   });
 
-  it('resolves active track index from playback time and sync offset', () => {
+  it('resolves active track index from playback time', () => {
     const tracks = [
       { offsetSeconds: 0 },
       { offsetSeconds: 120 },
@@ -203,8 +203,6 @@ describe('frontend pure helpers (public/lib.js)', () => {
     assert.equal(resolveTrackIndexByTime(tracks, 119), 0);
     assert.equal(resolveTrackIndexByTime(tracks, 120), 1);
     assert.equal(resolveTrackIndexByTime(tracks, 500), 2);
-    assert.equal(resolveTrackIndexByTime(tracks, 115, -10), 1);
-    assert.equal(resolveTrackIndexByTime(tracks, 125, 10), 0);
   });
 
   it('filters tracks across song, artist, and album while preserving original index', () => {

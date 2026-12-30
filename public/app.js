@@ -49,7 +49,6 @@ const state = {
   modalTrack: null,
   renamingList: false,
   filter: '',
-  syncOffsetSeconds: 0,
   loadedMixcloudKey: null,
   widget: null,
   widgetInitPromise: null,
@@ -101,10 +100,6 @@ function getEpisodeHeader() {
 
 function getTracklistContainer() {
   return el.episodeView?.querySelector('#tracklist-container') || null;
-}
-
-function getSyncValueEl() {
-  return el.episodeView?.querySelector('#sync-value') || null;
 }
 
 function getSavedTheme() {
@@ -246,13 +241,6 @@ function renderListsSidebar() {
   }).join('');
 }
 
-function renderSyncOffsetDisplay() {
-  const syncEl = getSyncValueEl();
-  if (!syncEl) return;
-  const sign = state.syncOffsetSeconds > 0 ? '+' : '';
-  syncEl.textContent = `${sign}${state.syncOffsetSeconds}s`;
-}
-
 function renderTracks() {
   const container = getTracklistContainer();
   const ep = state.selectedEpisode;
@@ -278,7 +266,7 @@ function renderTracks() {
   }
 
   const rows = filtered.map((t) => {
-    const effectiveOffset = Math.max(0, t.offsetSeconds + state.syncOffsetSeconds);
+    const offset = Math.max(0, t.offsetSeconds);
     const isPlaying = state.activeTrackIndex === t._idx;
     const isShared = state.sharedTrackIndex === t._idx && !isPlaying;
     const key = makeTrackKey(ep.slug, t._idx);
@@ -290,7 +278,7 @@ function renderTracks() {
           <button type="button" class="play-btn" aria-label="Play ${escapeHtml(t.song)}">&#9654;</button>
         </td>
         <td class="track-offset">
-          <div>${formatDuration(effectiveOffset)}</div>
+          <div>${formatDuration(offset)}</div>
         </td>
         <td class="track-info">
           <div class="track-song">${escapeHtml(t.song)}</div>
@@ -338,7 +326,6 @@ function hydrateEpisodeTrackRowsInPlace() {
     const idx = Number(row.dataset.idx);
     const track = state.tracks[idx];
     if (!track) return;
-    const effectiveOffset = Math.max(0, track.offsetSeconds + state.syncOffsetSeconds);
     const isPlaying = state.activeTrackIndex === idx;
     const isShared = state.sharedTrackIndex === idx && !isPlaying;
     const key = makeTrackKey(ep.slug, idx);
@@ -347,9 +334,6 @@ function hydrateEpisodeTrackRowsInPlace() {
 
     row.classList.toggle('playing', isPlaying);
     row.classList.toggle('shared', isShared);
-
-    const offsetDiv = row.querySelector('.track-offset div');
-    if (offsetDiv) offsetDiv.textContent = formatDuration(effectiveOffset);
 
     const favBtn = row.querySelector('.fav-btn');
     if (favBtn) {
@@ -498,7 +482,6 @@ function renderCurrentView() {
   } else if (state.view === 'shared-list' && state.sharedList) {
     renderSavedTracksTable(state.sharedList.items, 'shared-list');
   } else {
-    renderSyncOffsetDisplay();
     hydrateEpisodeTrackRowsInPlace();
   }
 }
@@ -507,7 +490,7 @@ function updateActiveTrackFromProgress(positionSeconds) {
   if (state.view !== 'episode' || !state.tracks.length || state.loadedMixcloudKey !== state.selectedEpisode?.mixcloudKey) {
     return;
   }
-  const idx = resolveTrackIndexByTime(state.tracks, positionSeconds, state.syncOffsetSeconds) ?? -1;
+  const idx = resolveTrackIndexByTime(state.tracks, positionSeconds) ?? -1;
   if (idx !== state.activeTrackIndex) {
     state.activeTrackIndex = idx;
     state.sharedTrackIndex = -1;
@@ -627,7 +610,7 @@ async function playTrack(trackIdx) {
   const ep = state.selectedEpisode;
   if (!track || !ep) return;
 
-  const targetSeconds = Math.max(0, track.offsetSeconds + state.syncOffsetSeconds);
+  const targetSeconds = Math.max(0, track.offsetSeconds);
   state.activeTrackIndex = trackIdx;
   state.activeSavedKey = makeTrackKey(ep.slug, trackIdx);
   state.sharedTrackIndex = -1;
@@ -670,7 +653,7 @@ function showSharedTrackPrompt(trackIdx) {
   const ep = state.selectedEpisode;
   if (!track || !ep) return;
 
-  const targetSeconds = Math.max(0, track.offsetSeconds + state.syncOffsetSeconds);
+  const targetSeconds = Math.max(0, track.offsetSeconds);
   state.sharedTrackIndex = trackIdx;
   state.pendingSeek = createPendingSeek(ep.mixcloudKey, targetSeconds);
   hydrateEpisodeTrackRowsInPlace();
@@ -718,7 +701,6 @@ function hydrateEpisodeFromDom(options = {}) {
   getEpisodeHeader()?.classList.remove('hidden');
   updateActiveEpisodeSidebar();
   renderListsSidebar();
-  renderSyncOffsetDisplay();
 
   if (!state.widget && ep.mixcloudKey) {
     mountWidget(ep.mixcloudKey, false).catch(() => {});
@@ -741,7 +723,7 @@ function hydrateEpisodeFromDom(options = {}) {
     if (deepLink.trackIndex !== null && deepLink.trackIndex < state.tracks.length) {
       targetIdx = deepLink.trackIndex;
     } else if (deepLink.seconds !== null) {
-      targetIdx = resolveTrackIndexByTime(state.tracks, deepLink.seconds, state.syncOffsetSeconds);
+      targetIdx = resolveTrackIndexByTime(state.tracks, deepLink.seconds);
     }
     if (targetIdx !== null && state.tracks[targetIdx]) {
       syncUrl(ep, targetIdx);
@@ -1192,18 +1174,6 @@ el.playerStatus.addEventListener('click', (e) => {
 });
 
 el.episodeView.addEventListener('click', (e) => {
-  const nudgeBtn = e.target.closest('.sync-control button');
-  if (nudgeBtn) {
-    state.syncOffsetSeconds += Number(nudgeBtn.dataset.nudge);
-    renderSyncOffsetDisplay();
-    if (state.sharedTrackIndex >= 0 && state.tracks[state.sharedTrackIndex]) {
-      showSharedTrackPrompt(state.sharedTrackIndex);
-      return;
-    }
-    hydrateEpisodeTrackRowsInPlace();
-    return;
-  }
-
   if (e.target.closest('#play-full-ep') && state.selectedEpisode) {
     ensureWidgetForEpisode(state.selectedEpisode.mixcloudKey, state.emptyTrackSeekSeconds);
     return;

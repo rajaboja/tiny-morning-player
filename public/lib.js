@@ -185,11 +185,11 @@ export function makeTrackKey(episodeSlug, trackIndex) {
   return `${episodeSlug}:${trackIndex}`;
 }
 
-export function resolveTrackIndexByTime(tracks, seconds, syncOffsetSeconds = 0) {
+export function resolveTrackIndexByTime(tracks, seconds) {
   if (!tracks.length) return null;
   let idx = 0;
   for (let i = 0; i < tracks.length; i++) {
-    const start = Math.max(0, tracks[i].offsetSeconds + syncOffsetSeconds);
+    const start = Math.max(0, tracks[i].offsetSeconds);
     if (seconds >= start) idx = i;
     else break;
   }

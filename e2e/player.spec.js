@@ -118,21 +118,18 @@ test('filters tracks by song, artist, and album', async ({ page }) => {
   await expect(page.locator('#tracklist-container')).toContainText('No matching tracks.');
 });
 
-test('plays clicked track, applies sync nudges, and tracks Mixcloud progress', async ({ page }) => {
+test('plays clicked track and tracks Mixcloud progress', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.track-row')).toHaveCount(3);
-
-  await page.locator('.sync-control button[data-nudge="10"]').click();
-  await expect(page.locator('#sync-value')).toHaveText('+10s');
 
   await page.locator('.track-row').nth(1).click();
   await expect(page).toHaveURL(/\/\?ep=ep-morning-1&track=2$/);
   await expect(page).toHaveTitle('Khruangbin — Time (You and I) · My Tiny Morning Show');
   await expect(page.locator('.track-row').nth(1)).toHaveClass(/playing/);
-  await expect(page.locator('#player-status')).toContainText('2:10');
+  await expect(page.locator('#player-status')).toContainText('2:00');
 
   const seeks = await page.evaluate(() => window.__mixcloudMock.seeks);
-  expect(seeks).toContain(130);
+  expect(seeks).toContain(120);
 
   await page.evaluate(() => window.__mixcloudMock.emitProgress(320));
   await expect(page.locator('.track-row').nth(2)).toHaveClass(/playing/);
