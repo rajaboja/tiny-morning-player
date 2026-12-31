@@ -4,10 +4,12 @@
   "description": "My Tiny Morning Show (Bob Boilen) — Spinitron tracklist & Mixcloud timestamp player",
   "type": "module",
   "scripts": {
-    "sync": "node scripts/sync.js",
-    "build:site": "node --env-file-if-exists=.env scripts/build-site.js",
-    "test": "node --test test/*.test.js",
-    "test:data": "node --env-file-if-exists=.env --test test/integrity/*.test.js",
+    "sync": "python3 scripts/sync.py",
+    "build:site": "python3 scripts/build_site.py",
+    "test": "npm run test:py && npm run test:js",
+    "test:py": "python3 -m unittest discover -s tests -p \"test_*.py\" -v",
+    "test:js": "node --test test/*.test.js",
+    "test:data": "python3 -m unittest tests/integrity/test_timestamps.py -v",
     "test:e2e": "playwright test"
   },
   "engines": {
@@ -15,8 +17,5 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1"
-  },
-  "dependencies": {
-    "@libsql/client": "^0.18.0"
   }
 }
