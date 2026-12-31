@@ -25,11 +25,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-python@v5
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --omit=dev
+          python-version: '3.12'
       - name: Run database sync
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
@@ -37,12 +35,12 @@ jobs:
           SYNC_FULL: ${{ inputs.full == true && '1' || '0' }}
         run: |
           if [ "$SYNC_FULL" = "1" ]; then
-            node scripts/sync.js --require-remote --full
+            python3 scripts/sync.py --require-remote --full
           else
-            node scripts/sync.js --require-remote
+            python3 scripts/sync.py --require-remote
           fi
       - name: Validate database track timestamps
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
-        run: npm run test:data
+        run: python3 -m unittest tests/integrity/test_timestamps.py -v
